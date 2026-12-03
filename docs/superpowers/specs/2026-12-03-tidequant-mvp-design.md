@@ -159,7 +159,7 @@ backtest:
 3. **训练**：按 `model.class/module_path` 实例化 qlib 模型（`init_instance_by_config`），在包含 `train`/`valid`/`test` 三段的 `DatasetH` 上 `fit`。qlib 的 `LGBModel` 在 dataset 含 `valid` 段时会用它做 **early stopping**（标准做法，不构成泄漏：test 段全程不参与任何训练决策）。**所有对外报告的指标只在 test 段计算。**
 4. **预测**：在 test 段 `predict`，得到 `MultiIndex(instrument, datetime)` 的预测 Series。
 5. **组合**：`TopkDropoutStrategy(signal=pred, topk=50, n_drop=5)`。
-6. **回测**：调用 `qlib.backtest.backtest(start_time=segments.test[0], end_time=segments.test[1], strategy_cfg, executor_cfg, benchmark, account, exchange_kwargs)`，executor 为 `SimulatorExecutor(time_per_step="day", generate_portfolio_metrics=True)`；取回 `portfolio_dict["day"]` → `(report_normal: DataFrame, positions: DataFrame)`。回测区间**严格等于 test 段**。
+6. **回测**：调用 `qlib.backtest.backtest(start_time=segments.test[0], end_time=segments.test[1], strategy_cfg, executor_cfg, benchmark, account, exchange_kwargs)`，executor 为 `SimulatorExecutor(time_per_step="day", generate_portfolio_metrics=True)`；取回 `portfolio_dict["day"]` → `(report_normal: DataFrame, positions: DataFrame)`。回测区间落在 test 段内：qlib 生成最后一个交易步时需要「次日」价格，因此当 test 段最后一天就是数据的最后一个交易日时（本地数据为 2020-09-25），该日无法成交，回测区间回退到倒数第二个交易日。
 7. **评估**：
    - 组合层：`qlib.contrib.evaluate.risk_analysis(report_normal, freq="day")` → 年化收益、信息比率、最大回撤等。
    - 信号层：逐日计算预测值与标签的 Pearson 相关系数 → IC 序列；ICIR = IC 均值 / IC 标准差；按 test 段计算。

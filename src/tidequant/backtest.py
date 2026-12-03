@@ -26,15 +26,48 @@ def _qlib_backtest(**kwargs: Any) -> Any:
     return backtest(**kwargs)
 
 
+def backtest_time_range(cfg: ExperimentConfig) -> tuple[str, str]:
+    """回测的时间区间。
+
+    两个 qlib 约束决定了这里的取值：
+
+    1. 回测上界是**开区间**语义（qlib 用 ``locate_index`` 定位步数）；
+    2. 生成最后一个交易步时需要「下一个交易日」的价格（``get_step_time`` 会读
+       日历的下一项）。因此当 test 段的最后一天就是数据的最后一个交易日时，
+       这一天无法成交（没有次日价格），必须回退到倒数第二个交易日。
+
+    实际成交的交易日因此严格落在 test 段内，只是不含数据末尾那一天。
+    """
+    import bisect
+
+    import pandas as pd
+    from qlib.data import D
+
+    calendar = list(D.calendar(freq="day"))
+    stamps = [pd.Timestamp(day) for day in calendar]
+    start = pd.Timestamp(cfg.segments.test[0])
+    end = pd.Timestamp(cfg.segments.test[1])
+
+    start_index = bisect.bisect_left(stamps, start)
+    end_index = bisect.bisect_right(stamps, end) - 1
+    if end_index >= len(stamps) - 1:
+        # 最后一天没有次日价格，向前退一个交易日
+        end_index = len(stamps) - 2
+    if end_index < start_index:
+        raise RuntimeError("回测区间无效：test 段在数据末尾之前没有任何可交易日")
+    return cfg.segments.test[0], str(stamps[end_index].date())
+
+
 def run_backtest(cfg: ExperimentConfig, pred: pd.Series) -> BacktestResult:
     """在 test 区间上跑组合回测。
 
-    回测区间严格等于 ``segments.test``；任何空结果都直接报错，
-    不产出空报告冒充成功。
+    回测区间严格等于 ``segments.test``（上界按 qlib 的开区间约定平移一天）；
+    任何空结果都直接报错，不产出空报告冒充成功。
     """
+    start_time, end_time = backtest_time_range(cfg)
     portfolio_dict, _indicator_dict = _qlib_backtest(
-        start_time=cfg.segments.test[0],
-        end_time=cfg.segments.test[1],
+        start_time=start_time,
+        end_time=end_time,
         strategy=build_strategy_config(cfg, pred),
         executor={
             "class": "SimulatorExecutor",
