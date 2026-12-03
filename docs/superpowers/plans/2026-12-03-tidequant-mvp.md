@@ -272,9 +272,7 @@ def test_missing_required_field_raises_with_field_path(tmp_path):
 
 def test_unknown_field_raises(tmp_path):
     p = tmp_path / "bad.yaml"
-    p.write_text(
-        "experiment:\n  name: x\nnonsense:\n  a: 1\n", encoding="utf-8"
-    )
+    p.write_text("experiment:\n  name: x\nnonsense:\n  a: 1\n", encoding="utf-8")
     with pytest.raises(ValidationError):
         load_config(p)
 
@@ -481,7 +479,7 @@ from tidequant.evaluate import align_pred_label, ic_series, signal_metrics
 
 def _frames(n_days=20, n_inst=5, seed=0):
     rng = np.random.default_rng(seed)
-    insts = [f"SH{600000+i}" for i in range(n_inst)]
+    insts = [f"SH{600000 + i}" for i in range(n_inst)]
     rows = []
     for d in range(n_days):
         day = pd.Timestamp("2020-01-01") + pd.Timedelta(days=d)
@@ -660,7 +658,10 @@ from tidequant.config import load_config
 
 def _fake_pred(dates, insts):
     rows = [(i, d, float(rng)) for d in dates for i, rng in zip(insts, np.random.default_rng(1).random(len(insts)))]
-    s = pd.Series([r[2] for r in rows], index=pd.MultiIndex.from_tuples([(r[0], r[1]) for r in rows], names=["instrument", "datetime"]))
+    s = pd.Series(
+        [r[2] for r in rows],
+        index=pd.MultiIndex.from_tuples([(r[0], r[1]) for r in rows], names=["instrument", "datetime"]),
+    )
     return s
 
 
@@ -790,7 +791,12 @@ def _report():
 
 def test_build_summary_has_required_keys():
     cfg = load_config("configs/baseline_lightgbm.yaml")
-    s = build_summary(cfg, "rid", {"annualized_return": 0.1, "information_ratio": 0.5, "max_drawdown": -0.2}, {"ic_mean": 0.03, "ic_std": 0.1, "icir": 0.3, "n_days": 100})
+    s = build_summary(
+        cfg,
+        "rid",
+        {"annualized_return": 0.1, "information_ratio": 0.5, "max_drawdown": -0.2},
+        {"ic_mean": 0.03, "ic_std": 0.1, "icir": 0.3, "n_days": 100},
+    )
     for key in ["run_id", "experiment", "created_at", "qlib_version", "segments", "portfolio", "signal", "config"]:
         assert key in s
 

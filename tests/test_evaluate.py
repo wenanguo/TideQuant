@@ -1,6 +1,6 @@
 import numpy as np
-import pytest
 import pandas as pd
+import pytest
 
 from tidequant.evaluate import align_pred_label, ic_series, signal_metrics
 

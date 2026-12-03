@@ -48,7 +48,9 @@ def ic_series(pred: pd.Series, label: pd.Series) -> pd.Series:
     values = []
     for _, group in joined.groupby(level="datetime"):
         values.append(_pearson(group["pred"].to_numpy(dtype=float), group["label"].to_numpy(dtype=float)))
-    result = pd.Series(values, index=pd.Index(sorted(joined.index.get_level_values("datetime").unique()), name="datetime"))
+    result = pd.Series(
+        values, index=pd.Index(sorted(joined.index.get_level_values("datetime").unique()), name="datetime")
+    )
     result.name = "ic"
     return result
 

@@ -11,8 +11,7 @@ def build_handler(cfg: ExperimentConfig) -> Any:
     """构造 qlib 的 DataHandlerLP（Alpha158 特征集）。"""
     if cfg.handler.custom_features:
         raise NotImplementedError(
-            "handler.custom_features 尚未实现（属于 MVP 之后的扩展项），"
-            f"当前收到: {cfg.handler.custom_features}"
+            f"handler.custom_features 尚未实现（属于 MVP 之后的扩展项），当前收到: {cfg.handler.custom_features}"
         )
     from qlib.contrib.data.handler import Alpha158
 

@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Optional
 
 import typer
 
 from tidequant.config import load_config
 from tidequant.pipeline import run_experiment, run_pipeline_dry
 from tidequant.runs import list_runs
-from tidequant.runtime import check_environment, resolve_provider_uri
+from tidequant.runtime import check_environment
 
 app = typer.Typer(no_args_is_help=True, help="TideQuant：基于 qlib 的量化研究框架")
 
@@ -31,8 +30,10 @@ def doctor() -> None:
 @app.command()
 def run(
     config: Path = typer.Argument(..., exists=True, readable=True, help="实验配置文件 (YAML)"),
-    tag: Optional[str] = typer.Option(None, "--tag", help="给本次运行加一个人工标记"),
-    override: Optional[list[str]] = typer.Option(None, "--override", help="覆盖配置项，如 model.kwargs.num_boost_round=300"),
+    tag: str | None = typer.Option(None, "--tag", help="给本次运行加一个人工标记"),
+    override: list[str] | None = typer.Option(
+        None, "--override", help="覆盖配置项，如 model.kwargs.num_boost_round=300"
+    ),
     dry_run: bool = typer.Option(False, "--dry-run", help="只校验配置并打印执行计划，不训练"),
 ) -> None:
     """运行一次实验。"""

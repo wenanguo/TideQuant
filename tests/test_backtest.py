@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tidequant.backtest import build_strategy_config, run_backtest
+from tidequant.backtest import build_strategy_config
 from tidequant.config import load_config
 
 

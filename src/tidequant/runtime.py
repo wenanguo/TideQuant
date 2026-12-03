@@ -80,9 +80,16 @@ def experiment_recorder(experiment_name: str, mlflow_uri: str) -> Iterator[Any]:
     qlib 的 ``LGBModel.fit`` 会调用 ``R.log_metrics``，没有 active recorder 时
     mlflow 会退回默认的 file store——mlflow 3.x 下会直接抛异常。因此所有
     模型训练都必须在这个上下文内进行。
+
+    先把全局 tracking URI 指到 SQLite，避免任何默认 client 落回 file store。
+    注：qlib 的 recorder 会把当前目录的 git diff 作为 artifact 记录下来，
+    mlflow 对数据库后端的默认 artifact 根目录是 ``./mlruns``（qlib 自身的惯例），
+    该目录已在 .gitignore 中。
     """
+    import mlflow
     from qlib.workflow import R
 
+    mlflow.set_tracking_uri(mlflow_uri)
     with R.start(experiment_name=experiment_name, uri=mlflow_uri) as recorder:
         yield recorder
 
