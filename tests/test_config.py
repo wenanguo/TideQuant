@@ -65,3 +65,18 @@ def test_config_to_dict_restores_class_key():
     d = config_to_dict(cfg)
     assert d["model"]["class"] == "LGBModel"
     assert "class_" not in d["model"]
+
+
+def test_sweep_config_defaults_and_parsing(tmp_path):
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    assert cfg.sweep.params == {}
+    assert cfg.sweep.select_by == "information_ratio"
+    assert cfg.sweep.segment == "valid"
+
+    p = tmp_path / "sweep.yaml"
+    p.write_text(
+        "experiment:\n  name: x\nsweep:\n  params:\n    strategy.kwargs.topk: [20, 50]\n",
+        encoding="utf-8",
+    )
+    cfg2 = load_config(p)
+    assert cfg2.sweep.params == {"strategy.kwargs.topk": [20, 50]}

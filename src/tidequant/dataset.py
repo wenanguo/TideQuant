@@ -37,7 +37,7 @@ def build_dataset(cfg: ExperimentConfig, handler: Any) -> Any:
     )
 
 
-def fetch_label(cfg: ExperimentConfig) -> Any:
+def fetch_label(cfg: ExperimentConfig, segment: str = "test") -> Any:
     """取回 test 段的标签（次日收益），用于计算 IC。
 
     qlib 的 ``handler.fetch(col_set=["LABEL0"])`` 不可用 —— ``col_set`` 接受的是
@@ -46,11 +46,19 @@ def fetch_label(cfg: ExperimentConfig) -> Any:
     """
     from qlib.data import D
 
+    start, end = _segment_range(cfg, segment)
     df = D.features(
         D.instruments(cfg.data.universe),
         [cfg.handler.label],
-        start_time=cfg.segments.test[0],
-        end_time=cfg.segments.test[1],
+        start_time=start,
+        end_time=end,
         freq="day",
     )
     return df[df.columns[0]]
+
+
+def _segment_range(cfg: ExperimentConfig, segment: str) -> tuple[str, str]:
+    """取某个区间（train/valid/test）的起止日期。"""
+    if not hasattr(cfg.segments, segment):
+        raise ValueError(f"未知区间: {segment}（可选: train/valid/test）")
+    return tuple(getattr(cfg.segments, segment))
