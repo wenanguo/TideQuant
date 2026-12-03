@@ -100,6 +100,18 @@ def sweep_command(
             typer.echo(f"  {key}: {value}")
 
 
+@app.command(name="compare")
+def compare_command(
+    runs: str | None = typer.Option(None, "--runs", help="要对比的 run_id，逗号分隔（默认全部）"),
+) -> None:
+    """横向对比多次运行（共同区间上重算指标）。"""
+    from tidequant.html_report import write_compare
+
+    run_ids = [item.strip() for item in runs.split(",") if item.strip()] if runs else None
+    target = write_compare(run_ids=run_ids)
+    typer.echo(f"对比页: {target}")
+
+
 @app.command(name="list")
 def list_runs_command() -> None:
     """列出历史运行。"""
