@@ -1,0 +1,353 @@
+"""把一次运行的产物渲染成自包含的 HTML 报告。
+
+只用标准库（``html.escape`` / ``base64`` / ``json``）拼 HTML，不引入模板引擎
+或前端框架；图片以 base64 内嵌，生成的单个 HTML 文件可直接打开或转发。
+"""
+
+from __future__ import annotations
+
+import base64
+import html
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+PORTFOLIO_LABELS = {
+    "annualized_return": "年化收益",
+    "information_ratio": "信息比率 IR",
+    "max_drawdown": "最大回撤",
+    "excess_annualized_return": "超额年化",
+    "excess_information_ratio": "超额 IR",
+}
+
+SIGNAL_LABELS = {
+    "ic_mean": "IC 均值",
+    "ic_std": "IC 标准差",
+    "icir": "ICIR",
+    "n_days": "评估天数",
+    "n_valid_days": "有效天数",
+}
+
+STYLE = """
+:root { color-scheme: light dark; }
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; padding: 32px 24px 64px; max-width: 1080px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  line-height: 1.6; color: #1c2024; background: #fbfbfc;
+}
+h1 { font-size: 24px; margin: 0 0 4px; }
+h2 { font-size: 17px; margin: 32px 0 12px; }
+h3 { font-size: 14px; margin: 20px 0 8px; color: #55606a; }
+.meta { color: #6b7680; font-size: 13px; margin-bottom: 24px; }
+.cards { display: flex; flex-wrap: wrap; gap: 12px; }
+.card {
+  flex: 1 1 150px; min-width: 140px; padding: 12px 16px;
+  background: #fff; border: 1px solid #e3e6ea; border-radius: 10px;
+}
+.card .label { font-size: 12px; color: #6b7680; }
+.card .value { font-size: 21px; font-weight: 600; margin-top: 2px; }
+figure { margin: 0 0 8px; }
+figure img { width: 100%; height: auto; border: 1px solid #e3e6ea; border-radius: 10px; background: #fff; }
+figcaption { font-size: 12px; color: #6b7680; margin-top: 6px; }
+details { background: #fff; border: 1px solid #e3e6ea; border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
+summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 10px; }
+th, td { border-bottom: 1px solid #eceef1; padding: 6px 8px; text-align: left; }
+th { color: #6b7680; font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+tr:last-child td { border-bottom: none; }
+code { background: #f1f3f5; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+a { color: #1668dc; }
+.note { font-size: 12px; color: #8a939c; margin-top: 6px; }
+@media (prefers-color-scheme: dark) {
+  body { color: #e6e9ec; background: #15181b; }
+  .card, details, figure img { background: #1d2126; border-color: #2c3238; }
+  th, td { border-color: #262b31; }
+  th, .card .label, .meta, figcaption, .note { color: #99a3ac; }
+  code { background: #23282e; }
+  a { color: #6ea8ff; }
+}
+"""
+
+
+def _esc(value: Any) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def _fmt(value: Any, digits: int = 4) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, (int,)):
+        return f"{value:,}"
+    if isinstance(value, float):
+        if value != value:  # NaN
+            return "—"
+        return f"{value:.{digits}f}"
+    return _esc(value)
+
+
+def embed_png(path: Path) -> str | None:
+    """把 PNG 读成 data URI；文件不存在时返回 None。"""
+    path = Path(path)
+    if not path.is_file():
+        return None
+    return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+
+
+def _cards(items: list[tuple[str, Any]]) -> str:
+    cells = "".join(
+        f'<div class="card"><div class="label">{_esc(label)}</div><div class="value">{_fmt(value)}</div></div>'
+        for label, value in items
+    )
+    return f'<div class="cards">{cells}</div>'
+
+
+def _figure(data_uri: str | None, caption: str) -> str:
+    if not data_uri:
+        return f'<p class="note">{_esc(caption)}：图表不可用（文件缺失）</p>'
+    return f'<figure><img src="{data_uri}" alt="{_esc(caption)}"><figcaption>{_esc(caption)}</figcaption></figure>'
+
+
+def _config_table(config: Any) -> str:
+    if not isinstance(config, dict):
+        return "<p class='note'>没有配置信息</p>"
+    rows = []
+
+    def walk(prefix: str, node: Any) -> None:
+        if isinstance(node, dict):
+            for key, value in node.items():
+                walk(f"{prefix}.{key}" if prefix else str(key), value)
+        elif isinstance(node, list):
+            rendered = ", ".join(_fmt(v) for v in node)
+            rows.append(f"<tr><td>{_esc(prefix)}</td><td>{rendered}</td></tr>")
+        else:
+            rows.append(f"<tr><td>{_esc(prefix)}</td><td>{_fmt(node)}</td></tr>")
+
+    walk("", config)
+    body = "".join(rows)
+    return f"<table><tbody>{body}</tbody></table>"
+
+
+def _positions_summary(run_dir: Path) -> str:
+    positions_path = run_dir / "positions.csv"
+    report_path = run_dir / "report_normal.csv"
+    blocks: list[str] = []
+
+    if positions_path.is_file():
+        try:
+            import pandas as pd
+
+            frame = pd.read_csv(positions_path)
+            if not frame.empty and {"datetime", "instrument", "amount"} <= set(frame.columns):
+                per_day = frame.groupby("datetime")["instrument"].nunique()
+                last_day = frame["datetime"].max()
+                top = frame[frame["datetime"] == last_day].nlargest(10, "amount")
+                rows = "".join(
+                    f"<tr><td>{_esc(r.instrument)}</td><td class='num'>{_fmt(r.amount, 2)}</td></tr>"
+                    for r in top.itertuples()
+                )
+                blocks.append(
+                    "<h3>每日持仓数</h3>"
+                    f"<p class='note'>平均 {_fmt(per_day.mean(), 1)} 只，"
+                    f"最多 {_fmt(per_day.max(), 0)} 只</p>"
+                    f"<h3>最后交易日（{_esc(last_day)}）持仓 Top {len(top)}</h3>"
+                    f"<table><thead><tr><th>标的</th><th class='num'>数量</th></tr></thead>"
+                    f"<tbody>{rows}</tbody></table>"
+                )
+        except Exception as exc:  # noqa: BLE001 - 摘要失败不应让整页挂掉
+            blocks.append(f"<p class='note'>持仓摘要读取失败：{_esc(exc)}</p>")
+    else:
+        blocks.append("<p class='note'>positions.csv 不存在</p>")
+
+    if report_path.is_file():
+        try:
+            import pandas as pd
+
+            frame = pd.read_csv(report_path)
+            if "turnover" in frame.columns and not frame.empty:
+                blocks.append(f"<h3>换手率</h3><p class='note'>日均换手率 {_fmt(frame['turnover'].mean())}</p>")
+        except Exception as exc:  # noqa: BLE001
+            blocks.append(f"<p class='note'>换手率读取失败：{_esc(exc)}</p>")
+
+    blocks.append(
+        "<p class='note'>完整明细见同目录下的 <code>positions.csv</code> 与 <code>report_normal.csv</code></p>"
+    )
+    return "".join(blocks)
+
+
+def render_run_report(run_dir: Path) -> str:
+    """渲染单个 run 的自包含 HTML 报告。"""
+    run_dir = Path(run_dir)
+    summary_path = run_dir / "summary.json"
+    if not summary_path.is_file():
+        raise FileNotFoundError(f"缺少 summary.json，无法生成报告: {run_dir}")
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+
+    config = summary.get("config")
+    config_yaml = run_dir / "config.yaml"
+    if config is None and config_yaml.is_file():
+        try:
+            config = yaml.safe_load(config_yaml.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001 - 配置损坏不应阻断报告生成
+            config = None
+
+    portfolio = summary.get("portfolio") or {}
+    signal = summary.get("signal") or {}
+    segments = summary.get("segments") or {}
+
+    meta_bits = [
+        f"运行时间 {_esc(summary.get('created_at', '—'))}",
+        f"qlib {_esc(summary.get('qlib_version', '—'))}",
+    ]
+    if segments.get("test"):
+        meta_bits.append(f"测试区间 {segments['test'][0]} ~ {segments['test'][1]}")
+
+    portfolio_cards = _cards(
+        [(label, portfolio.get(key)) for key, label in PORTFOLIO_LABELS.items() if key in portfolio]
+    )
+    signal_cards = _cards([(label, signal.get(key)) for key, label in SIGNAL_LABELS.items() if key in signal])
+
+    payload = json.dumps(summary, ensure_ascii=False, default=str).replace("</", "<\\/")
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_esc(summary.get("experiment", "run"))} · {_esc(summary.get("run_id", ""))}</title>
+<style>{STYLE}</style>
+</head>
+<body>
+<h1>{_esc(summary.get("experiment", "run"))}</h1>
+<div class="meta">
+  <code>{_esc(summary.get("run_id", ""))}</code>
+  {("&nbsp;·&nbsp;标签 " + _esc(summary.get("tag"))) if summary.get("tag") else ""}
+  <br>{" · ".join(meta_bits)}
+</div>
+
+<h2>组合指标</h2>
+{portfolio_cards}
+
+<h2>信号指标</h2>
+{signal_cards}
+
+<h2>净值曲线</h2>
+{_figure(embed_png(run_dir / "equity.png"), "Equity Curve")}
+
+<h2>信息系数</h2>
+{_figure(embed_png(run_dir / "ic.png"), "Information Coefficient")}
+
+<details>
+<summary>配置明细</summary>
+{_config_table(config)}
+</details>
+
+<details>
+<summary>持仓摘要</summary>
+{_positions_summary(run_dir)}
+</details>
+
+<p class="note">本页面由 TideQuant 自动生成；机器可读的权威结果见同目录 <code>summary.json</code>。</p>
+<script type="application/json" id="run-data">{payload}</script>
+</body>
+</html>
+"""
+
+
+def _best_value(rows: list[dict], section: str, key: str) -> tuple[float, str] | None:
+    """返回该列的最优值与取最优的策略（max / min_abs）。"""
+    values = []
+    for row in rows:
+        value = (row.get(section) or {}).get(key)
+        if isinstance(value, (int, float)) and value == value:
+            values.append(float(value))
+    if not values:
+        return None
+    if key == "max_drawdown":
+        return min(values, key=abs), "min_abs"
+    return max(values), "max"
+
+
+def render_index(rows: list[dict], links: dict[str, str]) -> str:
+    """渲染所有 run 的索引页。"""
+    columns = [
+        ("年化收益", "portfolio", "annualized_return"),
+        ("IR", "portfolio", "information_ratio"),
+        ("最大回撤", "portfolio", "max_drawdown"),
+        ("超额年化", "portfolio", "excess_annualized_return"),
+        ("IC 均值", "signal", "ic_mean"),
+        ("ICIR", "signal", "icir"),
+    ]
+    best = {(section, key): _best_value(rows, section, key) for _, section, key in columns}
+
+    header = "".join(f'<th class="num">{_esc(label)}</th>' for label, _, _ in columns)
+    body_rows = []
+    for row in rows:
+        run_id = str(row.get("run_id", ""))
+        link = links.get(run_id, f"{run_id}/report.html")
+        cells = [f'<td><a href="{_esc(link)}">{_esc(run_id)}</a></td>']
+        cells.append(f"<td>{_esc(row.get('experiment', ''))}</td>")
+        cells.append(f"<td>{_esc(row.get('tag') or '')}</td>")
+        cells.append(f"<td>{_esc(row.get('created_at', ''))}</td>")
+        for _, section, key in columns:
+            value = (row.get(section) or {}).get(key)
+            text = _fmt(value)
+            target = best[(section, key)]
+            if target is not None and isinstance(value, (int, float)) and value == value:
+                optimum, mode = target
+                is_best = (mode == "max" and float(value) == optimum) or (
+                    mode == "min_abs" and abs(float(value)) == abs(optimum)
+                )
+                if is_best:
+                    text = f"<strong>{text}</strong>"
+            cells.append(f'<td class="num">{text}</td>')
+        body_rows.append(f"<tr>{''.join(cells)}</tr>")
+
+    table = (
+        f"<table><thead><tr><th>run_id</th><th>实验</th><th>标签</th><th>运行时间</th>{header}</tr>"
+        f"</thead><tbody>{''.join(body_rows)}</tbody></table>"
+    )
+    if not rows:
+        table = "<p class='note'>还没有任何运行记录，先执行 <code>tq run</code>。</p>"
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TideQuant 运行索引</title>
+<style>{STYLE}</style>
+</head>
+<body>
+<h1>TideQuant 运行索引</h1>
+<div class="meta">共 {len(rows)} 次运行 · 数值列已高亮最优值</div>
+{table}
+</body>
+</html>
+"""
+
+
+def write_run_report(run_dir: Path) -> Path:
+    """生成并写入 ``run_dir/report.html``。"""
+    run_dir = Path(run_dir)
+    target = run_dir / "report.html"
+    target.write_text(render_run_report(run_dir), encoding="utf-8")
+    return target
+
+
+def write_index(root: Path | None = None) -> Path:
+    """重建 ``runs/index.html``（读取 ``runs/index.jsonl``）。"""
+    from tidequant.runs import list_runs, run_root
+
+    base = run_root(root)
+    base.mkdir(parents=True, exist_ok=True)
+    rows = list_runs(root)
+    links = {str(row.get("run_id", "")): f"{row.get('run_id', '')}/report.html" for row in rows}
+    target = base / "index.html"
+    target.write_text(render_index(rows, links), encoding="utf-8")
+    return target

@@ -19,3 +19,10 @@ def test_list_command_runs():
 def test_run_dry_run_flag():
     result = runner.invoke(app, ["run", "configs/baseline_lightgbm.yaml", "--dry-run"])
     assert result.exit_code == 0
+
+
+def test_report_command_runs(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, ["report"])
+    assert result.exit_code == 0
+    assert (tmp_path / "runs" / "index.html").exists()

@@ -61,6 +61,24 @@ def run(
             typer.echo(f"  {section}.{key}: {value}")
 
 
+@app.command(name="report")
+def report_command(
+    all_: bool = typer.Option(False, "--all", help="强制重建所有 run 的报告"),
+) -> None:
+    """补生成 HTML 报告并重建索引页。"""
+    from tidequant.html_report import write_index, write_run_report
+    from tidequant.runs import iter_run_dirs
+
+    generated = 0
+    for run_dir in iter_run_dirs():
+        target = run_dir / "report.html"
+        if all_ or not target.exists():
+            write_run_report(run_dir)
+            generated += 1
+    index = write_index()
+    typer.echo(f"生成/更新了 {generated} 个 run 的报告，索引页: {index}")
+
+
 @app.command(name="list")
 def list_runs_command() -> None:
     """列出历史运行。"""
