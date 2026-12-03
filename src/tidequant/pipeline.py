@@ -86,4 +86,7 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
         ic,
     )
     append_index(summary, root)
+    from tidequant.html_report import write_index
+
+    write_index(root)
     return RunResult(run_id=run_id, run_dir=target_dir, summary=summary)

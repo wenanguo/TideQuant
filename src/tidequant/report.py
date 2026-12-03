@@ -136,3 +136,8 @@ def write_run_artifacts(
     positions.to_csv(target / "positions.csv", index=False, encoding="utf-8")
     _plot_equity(report_normal, target / "equity.png")
     _plot_ic(ic, target / "ic.png")
+
+    # 派生产物：自包含的 HTML 报告（summary.json 仍是权威结果）
+    from tidequant.html_report import write_run_report
+
+    write_run_report(target)

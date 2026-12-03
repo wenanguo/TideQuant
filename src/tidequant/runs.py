@@ -39,6 +39,15 @@ def append_index(summary: dict[str, Any], root: Path | None = None) -> None:
         handle.write(json.dumps(summary, ensure_ascii=False, default=str) + "\n")
 
 
+def iter_run_dirs(root: Path | None = None) -> list[Path]:
+    """列出所有含 summary.json 的 run 目录（按 run_id 排序）。"""
+    base = run_root(root)
+    if not base.is_dir():
+        return []
+    dirs = [d for d in base.iterdir() if d.is_dir() and (d / "summary.json").is_file()]
+    return sorted(dirs, key=lambda p: p.name)
+
+
 def list_runs(root: Path | None = None) -> list[dict[str, Any]]:
     """列出历史运行（按写入顺序倒序）。"""
     index_file = run_root(root) / "index.jsonl"
