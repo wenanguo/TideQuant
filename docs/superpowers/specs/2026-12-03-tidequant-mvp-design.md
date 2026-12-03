@@ -47,7 +47,7 @@ TideQuant 是一个**长期演进的量化研究框架**，不是一次性策略
 | 本机已有 `~/.qlib/qlib_data/cn_data`：3875 只 A 股，日频，1999-11-10 ~ 2020-09-25，含 `csi100/csi300/csi500/all` 池 | **数据零成本**，MVP 不含任何数据下载逻辑，也不依赖 GitHub 可达性（实测 `raw.githubusercontent.com` 连接被重置） |
 | `pyqlib 0.9.7` 的 `import qlib` 在 Windows + Python 3.12 正常 | 可用 |
 | qlib 0.9.7 **不带 torch** | 模型限定在 `LGBModel`（LightGBM）/ `LinearModel`；`qlib.contrib.model` 会打印「PyTorch models are skipped」告警，属预期 |
-| mlflow 3.15.1 已装，其 filesystem backend 进入维护模式，`R.start()` 直接抛 `MlflowException` | **MVP 默认不启用 mlflow**；启用时需 `mlflow>=2.16,<3`（file store 可用）或设 `MLFLOW_ALLOW_FILE_STORE=true` |
+| mlflow 3.15.1 已装：其 filesystem backend 进入维护模式，`R.start()` 抛 `MlflowException`；但 **SQLite backend 实测可用**（`R.start(uri="sqlite:///...")` 正常落库） | qlib 的 `LGBModel.fit` 内部**无条件**调用 `R.log_metrics`，因此 mlflow 是**硬依赖**；所有 qlib 调用必须包在 `R.start(experiment_name=..., uri="sqlite:///...")` 内，否则会走 mlflow 默认 file store 而崩溃 |
 | qlib 0.9.7 提供现代编程式回测 API `qlib.backtest.backtest(...)` | 不必走 `qrun` + YAML 任务图，直接 Python 编排 |
 
 ## 4. 方案对比与选定
@@ -124,7 +124,8 @@ model:
     learning_rate: 0.02
     subsample: 0.8789
     num_leaves: 20
-    n_estimators: 200
+    num_boost_round: 200
+    early_stopping_rounds: 50
 
 strategy:
   class: TopkDropoutStrategy
@@ -155,7 +156,7 @@ backtest:
 
 1. **准备**：解析配置 → 校验 → `qlib.init(provider_uri, region, expression_cache, dataset_cache)`。缓存放 `.tidequant/cache`，不入库。
 2. **数据集**：构造 `DataHandlerLP`（`CSZAlpha158`），按 segments 生成 `DatasetH`。`custom_features` 非空时抛 `NotImplementedError`，提示该能力属于扩展项（见 §13），不静默忽略。
-3. **训练**：按 `model.class/module_path` 实例化 qlib 模型（`init_instance_by_config`），**只在 train 段 `fit`**。`LGBModel` 无早停机制，valid 段不参与训练，仅用于事后报告 valid 段 IC（避免把 valid 用成调参变量而后再拿 test 评估——那是另一种泄漏）。
+3. **训练**：按 `model.class/module_path` 实例化 qlib 模型（`init_instance_by_config`），在包含 `train`/`valid`/`test` 三段的 `DatasetH` 上 `fit`。qlib 的 `LGBModel` 在 dataset 含 `valid` 段时会用它做 **early stopping**（标准做法，不构成泄漏：test 段全程不参与任何训练决策）。**所有对外报告的指标只在 test 段计算。**
 4. **预测**：在 test 段 `predict`，得到 `MultiIndex(instrument, datetime)` 的预测 Series。
 5. **组合**：`TopkDropoutStrategy(signal=pred, topk=50, n_drop=5)`。
 6. **回测**：调用 `qlib.backtest.backtest(start_time=segments.test[0], end_time=segments.test[1], strategy_cfg, executor_cfg, benchmark, account, exchange_kwargs)`，executor 为 `SimulatorExecutor(time_per_step="day", generate_portfolio_metrics=True)`；取回 `portfolio_dict["day"]` → `(report_normal: DataFrame, positions: DataFrame)`。回测区间**严格等于 test 段**。
@@ -210,8 +211,8 @@ CLI 用 typer，入口点 `tq = "tidequant.cli:main"`。
 ## 10. 依赖与 uv 管理
 
 - `pyproject.toml`：`name = "tidequant"`，`requires-python = ">=3.12,<3.13"`，src layout（`src/tidequant`）。
-- 运行时依赖：`pyqlib==0.9.7`、`pandas`、`numpy`、`lightgbm`、`matplotlib`、`pyyaml`、`pydantic>=2`、`typer`、`loguru`。
-- 可选 extra：`tracking = ["mlflow>=2.16,<3"]`（**不 pin `<3` 就会命中 3.x 的 file store 维护模式异常**）。
+- 运行时依赖：`pyqlib==0.9.7`、`pandas`、`numpy`、`lightgbm`、`matplotlib`、`pyyaml`、`pydantic>=2`、`typer`、`loguru`、`mlflow>=2.16,<4`（**mlflow 为硬依赖**：qlib 的 `LGBModel.fit` 会调用 `R.log_metrics`；统一使用 SQLite backend，路径 `.tidequant/mlflow.db`）。
+- 可选 extra：无（实验追踪已由 mlflow + SQLite 直接提供，不再单独开关）。
 - 开发依赖（dependency-group `dev`）：`pytest`、`pytest-markers`、`ruff`。
 - 用 `uv lock` 生成 `uv.lock` 并提交，CI/他人用 `uv sync --locked` 复现。
 - `.gitignore` 追加：`.venv/`、`runs/`、`.tidequant/`、`__pycache__/`、`*.pyc`。
@@ -230,7 +231,7 @@ CLI 用 typer，入口点 `tq = "tidequant.cli:main"`。
 
 | 风险 | 应对 |
 |---|---|
-| mlflow 3.x 使 qlib `R.start()` 崩溃 | MVP 默认不启用 mlflow；启用时 pin `mlflow<3` 或设 `MLFLOW_ALLOW_FILE_STORE=true`；`tq doctor` 主动检测并提示 |
+| mlflow 3.x 使 qlib `R.start()` 崩溃（file store 维护模式） | 统一用 **SQLite backend**（`R.start(uri="sqlite:///...")`），并保证所有 qlib 模型 `fit` 都在 `R.start` 上下文内；`tq doctor` 检测 mlflow 可用性 |
 | Alpha158 全市场特征计算慢（数分钟级） | 缓存目录 `.tidequant/cache`；`tq doctor` 预热提示 |
 | Windows 下 qlib 部分 `scripts/` 不可用 | MVP 不依赖 `scripts/`，全部走 Python API |
 | 未来函数风险 | label 与特征定义在配置中显式分离，IC/回测只在 test 段计算；代码评审清单检查此项 |
