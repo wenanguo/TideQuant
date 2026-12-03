@@ -20,6 +20,15 @@
 uv sync
 ```
 
+构建后端用的是 uv 自带的 `uv_build`，**不需要从 PyPI 下载构建依赖**；依赖版本由
+`uv.lock` 锁定。因此在 PyPI 不可达（网络受限/代理故障）的环境下，只要 uv 缓存里
+已有对应的 wheel，仍可正常安装：
+
+```bash
+uv sync --offline        # 只用本地缓存，不访问网络
+uv sync --locked         # 严格按 uv.lock 安装，不重新解析依赖
+```
+
 ## 快速开始
 
 ```bash
