@@ -21,3 +21,12 @@ def test_custom_features_not_implemented_raises():
     cfg.handler.custom_features = ["my_feat"]
     with pytest.raises(NotImplementedError):
         build_handler(cfg)
+
+
+def test_build_model_passes_seed_from_experiment():
+    from tidequant.model import build_model
+
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    cfg.experiment.seed = 7
+    model = build_model(cfg)
+    assert model.params["seed"] == 7

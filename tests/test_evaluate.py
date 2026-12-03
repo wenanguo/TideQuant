@@ -47,12 +47,14 @@ def test_signal_metrics_none_when_no_valid_ic():
     assert metrics["ic_mean"] is None
     assert metrics["icir"] is None
     assert metrics["n_days"] == 20
+    assert metrics["n_valid_days"] == 0
 
 
 def test_signal_metrics_computes_icir():
     pred, label = _frames()
     metrics = signal_metrics(pred, label)
     assert metrics["n_days"] == 20
+    assert metrics["n_valid_days"] == 20
     assert -1.0 <= metrics["ic_mean"] <= 1.0
     assert metrics["icir"] is not None
 
