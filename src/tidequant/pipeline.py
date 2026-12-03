@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from tidequant.backtest import run_backtest
 from tidequant.config import ExperimentConfig
 from tidequant.dataset import build_dataset, build_handler, fetch_label
 from tidequant.evaluate import ic_series, portfolio_metrics, signal_metrics
@@ -26,15 +27,29 @@ class RunResult:
     summary: dict[str, Any]
 
 
-def run_pipeline_dry(cfg: ExperimentConfig) -> dict[str, Any]:
-    """只做配置与数据校验，返回将要执行的阶段计划。"""
-    resolve_provider_uri(cfg.data)
+def _prepare_runtime(cfg: ExperimentConfig, root: Path | None = None) -> tuple[Path, dict[str, Path]]:
+    """校验数据位置并初始化 qlib 运行环境。"""
+    provider_uri = resolve_provider_uri(cfg.data)
+    dirs = ensure_dirs(run_root(root).parent)
+    init_qlib(provider_uri, dirs["cache"], cfg.data.region)
+    return provider_uri, dirs
+
+
+def run_pipeline_dry(cfg: ExperimentConfig, root: Path | None = None) -> dict[str, Any]:
+    """只做配置与数据校验，返回将要执行的阶段计划。
+
+    为了让计划里的回测区间与真实执行一致，这里会初始化 qlib 并读取交易日历
+    （不计算任何特征、不训练）。
+    """
+    from tidequant.backtest import backtest_time_range
+
+    _prepare_runtime(cfg, root)
     return {
         "stages": list(STAGES),
         "train": (cfg.segments.train[0], cfg.segments.train[1]),
         "valid": (cfg.segments.valid[0], cfg.segments.valid[1]),
         "test": (cfg.segments.test[0], cfg.segments.test[1]),
-        "backtest": (cfg.segments.test[0], cfg.segments.test[1]),
+        "backtest": backtest_time_range(cfg),
         "universe": cfg.data.universe,
         "experiment": cfg.experiment.name,
     }
@@ -42,9 +57,7 @@ def run_pipeline_dry(cfg: ExperimentConfig) -> dict[str, Any]:
 
 def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult:
     """跑完整流水线并把产物落到 ``runs/<run_id>/``。"""
-    provider_uri = resolve_provider_uri(cfg.data)
-    dirs = ensure_dirs(run_root(root).parent)
-    init_qlib(provider_uri, dirs["cache"], cfg.data.region)
+    _provider_uri, dirs = _prepare_runtime(cfg, root)
 
     run_id = new_run_id(cfg.experiment.name, cfg.experiment.tag)
     target_dir = run_dir(run_id, root)
@@ -59,8 +72,6 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
         label = fetch_label(cfg)
         signal = signal_metrics(pred, label)
         ic = ic_series(pred, label)
-
-        from tidequant.backtest import run_backtest
 
         backtest_result = run_backtest(cfg, pred)
         portfolio = portfolio_metrics(backtest_result.report_normal)

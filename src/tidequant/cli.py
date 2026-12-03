@@ -49,6 +49,7 @@ def run(
         typer.echo(f"train:     {plan['train'][0]} ~ {plan['train'][1]}")
         typer.echo(f"valid:     {plan['valid'][0]} ~ {plan['valid'][1]}")
         typer.echo(f"test:      {plan['test'][0]} ~ {plan['test'][1]}")
+        typer.echo(f"backtest:  {plan['backtest'][0]} ~ {plan['backtest'][1]}")
         typer.echo(f"stages:    {' -> '.join(plan['stages'])}")
         return
 
