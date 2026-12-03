@@ -287,7 +287,7 @@ def render_sweep_report(summary: dict, curves: dict[str, dict] | None = None) ->
 
     metric_keys: list[str] = []
     for row in results:
-        for key in list((row.get("portfolio") or {})) + list((row.get("signal") or {})):
+        for key in list(row.get("portfolio") or {}) + list(row.get("signal") or {}):
             if key in SWEEP_METRIC_LABELS and key not in metric_keys:
                 metric_keys.append(key)
     param_keys: list[str] = []
@@ -298,11 +298,11 @@ def render_sweep_report(summary: dict, curves: dict[str, dict] | None = None) ->
 
     best = {}
     for key in metric_keys:
-        values = [
-            float(((row.get("portfolio") or {}).get(key, (row.get("signal") or {}).get(key))))
-            for row in results
-            if isinstance(((row.get("portfolio") or {}).get(key, (row.get("signal") or {}).get(key))), (int, float))
-        ]
+        values = []
+        for row in results:
+            value = (row.get("portfolio") or {}).get(key, (row.get("signal") or {}).get(key))
+            if isinstance(value, (int, float)) and value == value:
+                values.append(float(value))
         if values:
             best[key] = max(values) if key != "max_drawdown" else min(values, key=abs)
 

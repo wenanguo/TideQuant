@@ -37,7 +37,7 @@ def expand_grid(params: dict[str, list[Any]]) -> list[dict[str, Any]]:
     if total > MAX_COMBINATIONS:
         raise ValueError(f"扫描组合数 {total} 超过上限 {MAX_COMBINATIONS}，请收窄网格")
 
-    return [dict(zip(keys, combo)) for combo in itertools.product(*values)]
+    return [dict(zip(keys, combo, strict=True)) for combo in itertools.product(*values)]
 
 
 def sort_results(results: list[dict], select_by: str) -> list[dict]:
@@ -91,8 +91,8 @@ def run_sweep(
     from tidequant.dataset import build_dataset, build_handler, fetch_label
     from tidequant.evaluate import portfolio_metrics, signal_metrics
     from tidequant.model import build_model
-    from tidequant.runtime import ensure_dirs, experiment_recorder, init_qlib, resolve_provider_uri, sqlite_uri
     from tidequant.runs import run_root
+    from tidequant.runtime import ensure_dirs, experiment_recorder, init_qlib, resolve_provider_uri, sqlite_uri
 
     grid = expand_grid(cfg.sweep.params)
     segments = [cfg.sweep.segment]
@@ -121,7 +121,7 @@ def run_sweep(
         for segment in segments:
             pred = model.predict(dataset, segment=segment)
             label = fetch_label(cfg, segment)
-            for index, combo in enumerate(grid):
+            for combo in grid:
                 variant = apply_overrides(cfg, _override_strings(combo))
                 result = run_backtest(variant, pred, segment=segment)
                 portfolio = portfolio_metrics(result.report_normal)
