@@ -87,3 +87,17 @@ def test_positions_to_frame_drops_non_instrument_entries():
     frame = positions_to_frame({pd.Timestamp("2020-01-02"): FakePosition()})
     assert list(frame["instrument"]) == ["SH600000"]
     assert frame["amount"].iloc[0] == 5.0
+
+
+def test_backtest_time_range_supports_valid_segment(tmp_path):
+    from tidequant.backtest import backtest_time_range
+    from tidequant.runtime import DEFAULT_PROVIDER_URI, init_qlib
+
+    if not (DEFAULT_PROVIDER_URI / "calendars" / "day.txt").exists():
+        pytest.skip("本机无 qlib cn_data")
+    init_qlib(DEFAULT_PROVIDER_URI, tmp_path / "cache")
+
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    start, end = backtest_time_range(cfg, "valid")
+    assert start == "2015-01-01"
+    assert end < "2016-12-31"

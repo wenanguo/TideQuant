@@ -70,6 +70,14 @@ class SegmentConfig(_Base):
         return value
 
 
+class SweepConfig(_Base):
+    """参数扫描配置。"""
+
+    params: dict[str, list[Any]] = Field(default_factory=dict)
+    select_by: str = "information_ratio"
+    segment: str = "valid"
+
+
 class ExperimentConfig(_Base):
     experiment: ExperimentMeta
     data: DataConfig = Field(default_factory=DataConfig)
@@ -78,6 +86,7 @@ class ExperimentConfig(_Base):
     model: ModelConfig = Field(default_factory=ModelConfig)
     strategy: StrategyConfig = Field(default_factory=StrategyConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
+    sweep: SweepConfig = Field(default_factory=SweepConfig)
 
 
 def _parse_value(raw: str) -> Any:

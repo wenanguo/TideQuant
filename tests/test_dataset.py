@@ -30,3 +30,16 @@ def test_build_model_passes_seed_from_experiment():
     cfg.experiment.seed = 7
     model = build_model(cfg)
     assert model.params["seed"] == 7
+
+
+def test_fetch_label_supports_valid_segment(tmp_path):
+    from tidequant.dataset import fetch_label
+    from tidequant.runtime import DEFAULT_PROVIDER_URI, init_qlib
+
+    if not (DEFAULT_PROVIDER_URI / "calendars" / "day.txt").exists():
+        pytest.skip("本机无 qlib cn_data")
+    init_qlib(DEFAULT_PROVIDER_URI, tmp_path / "cache")
+
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    label = fetch_label(cfg, "valid")
+    assert not label.empty

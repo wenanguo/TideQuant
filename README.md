@@ -36,10 +36,38 @@ uv run tq doctor          # 检查依赖与本地数据是否就绪
 uv run tq run configs/baseline_lightgbm.yaml   # 跑一次完整实验
 uv run tq list            # 查看历史运行
 uv run tq report          # 补生成 HTML 报告并重建索引页
+uv run tq sweep           # 扫描策略参数（默认在 valid 段）
+uv run tq compare         # 横向对比多次运行
 ```
 
 跑完实验后直接用浏览器打开 `runs/index.html` 就能看总览，点进某个 run 看详情；
 详情页是**单个自包含 HTML 文件**（图已内嵌），可以直接发给别人。
+
+### 参数扫描与实验对比
+
+```yaml
+# configs/baseline_lightgbm.yaml
+sweep:
+  params:
+    strategy.kwargs.topk: [20, 50]
+    strategy.kwargs.n_drop: [5]
+  select_by: information_ratio
+  segment: valid
+```
+
+```bash
+uv run tq sweep                 # 在 valid 段扫描，产出 runs/sweeps/<id>/{summary.json,results.csv,sweep.html}
+uv run tq sweep --include-test  # 额外扫 test 段（结果不可作为样本外结论）
+uv run tq compare               # 横向对比，产出 runs/compare.html
+uv run tq compare --runs <id1>,<id2>
+```
+
+**防泄漏纪律**：扫参**默认只在 valid 段**做 —— 用 test 段选参数等于把 test 变成调参集，
+之后报出的样本外收益将失去意义。`--include-test` 必须显式开启，页面与输出都会带警告。
+`sweep` 页面与 `results.csv` 里始终标注实际扫描区间。
+
+`tq compare` 会在**各 run 的共同日期区间**上重算指标与曲线，保证可比；页面同时列出
+各 run 的原始区间与**配置差异项**（只列取值不同的）。
 
 `tq run` 支持：
 
@@ -80,7 +108,9 @@ src/tidequant/
   backtest.py       qlib 回测执行
   evaluate.py       IC / ICIR / 风险指标（信号层为纯函数，不依赖 qlib）
   report.py         summary.json / CSV / 图表落盘
-  html_report.py    自包含 HTML 报告（详情页 + 索引页），零新增依赖
+  html_report.py    自包含 HTML 报告（详情页 / 索引页 / 扫描页 / 对比页），零新增依赖
+  sweep.py          策略参数扫描（训练一次，扫描多组组合）
+  compare.py        多 run 对比（共同区间对齐、指标重算、参数差异）
   runs.py           run_id、run 目录、运行索引
   pipeline.py       端到端编排
 tests/              单测 + 端到端 smoke（slow 标记）

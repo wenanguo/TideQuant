@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pandas as pd
 import yaml
 
 PORTFOLIO_LABELS = {
@@ -257,6 +258,295 @@ def render_run_report(run_dir: Path) -> str:
 </body>
 </html>
 """
+
+
+SWEEP_METRIC_LABELS = {
+    "annualized_return": "年化收益",
+    "information_ratio": "信息比率 IR",
+    "max_drawdown": "最大回撤",
+    "excess_annualized_return": "超额年化",
+    "excess_information_ratio": "超额 IR",
+    "ic_mean": "IC 均值",
+    "icir": "ICIR",
+}
+
+
+def render_sweep_report(summary: dict, curves: dict[str, dict] | None = None) -> str:
+    """渲染参数扫描页。"""
+    results = summary.get("results") or []
+    segment = summary.get("segment", "?")
+    include_test = bool(summary.get("include_test"))
+    select_by = summary.get("select_by", "information_ratio")
+
+    warning = ""
+    if include_test:
+        warning = (
+            '<div class="warning">⚠ 本次扫描<strong>包含 test 段</strong>，'
+            "这些结果来自样本外区间，<strong>不可作为样本外结论</strong>；"
+            "选参数请只看 valid 段。</div>"
+        )
+
+    metric_keys: list[str] = []
+    for row in results:
+        for key in list(row.get("portfolio") or {}) + list(row.get("signal") or {}):
+            if key in SWEEP_METRIC_LABELS and key not in metric_keys:
+                metric_keys.append(key)
+    param_keys: list[str] = []
+    for row in results:
+        for key in row.get("params", {}):
+            if key not in param_keys:
+                param_keys.append(key)
+
+    best = {}
+    for key in metric_keys:
+        values = []
+        for row in results:
+            value = (row.get("portfolio") or {}).get(key, (row.get("signal") or {}).get(key))
+            if isinstance(value, (int, float)) and value == value:
+                values.append(float(value))
+        if values:
+            best[key] = max(values) if key != "max_drawdown" else min(values, key=abs)
+
+    header = "".join(f'<th class="num">{_esc(SWEEP_METRIC_LABELS[key])}</th>' for key in metric_keys)
+    param_header = "".join(f"<th>{_esc(key)}</th>" for key in param_keys)
+    body = []
+    for index, row in enumerate(results):
+        cells = [f"<td>{'🏆 ' if index == 0 else ''}{_esc(row.get('segment', ''))}</td>"]
+        cells.extend(f"<td>{_esc(row.get('params', {}).get(key, ''))}</td>" for key in param_keys)
+        for key in metric_keys:
+            value = (row.get("portfolio") or {}).get(key, (row.get("signal") or {}).get(key))
+            text = _fmt(value)
+            if key in best and isinstance(value, (int, float)) and float(value) == best[key]:
+                text = f"<strong>{text}</strong>"
+            cells.append(f'<td class="num">{text}</td>')
+        body.append(f"<tr>{''.join(cells)}</tr>")
+
+    table = f"<table><thead><tr><th>区间</th>{param_header}{header}</tr></thead><tbody>{''.join(body)}</tbody></table>"
+    if not results:
+        table = "<p class='note'>没有扫描结果</p>"
+
+    figures = ""
+    if curves:
+        for key, payload in curves.items():
+            data_uri = _curve_png(payload)
+            if data_uri:
+                figures += _figure(data_uri, key)
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_esc(summary.get("experiment", "sweep"))} · 参数扫描</title>
+<style>{STYLE}
+.warning {{ background: #fff3cd; border: 1px solid #f0c36d; color: #7a5b00;
+  padding: 10px 14px; border-radius: 10px; margin-bottom: 18px; }}
+@media (prefers-color-scheme: dark) {{
+  .warning {{ background: #3a2f12; border-color: #6b5518; color: #ffd980; }}
+}}
+</style>
+</head>
+<body>
+<h1>参数扫描 · {_esc(summary.get("experiment", ""))}</h1>
+<div class="meta">
+  <code>{_esc(summary.get("sweep_id", ""))}</code>
+  <br>扫描区间：<strong>{_esc(segment)}</strong>
+  · 排序指标：{_esc(SWEEP_METRIC_LABELS.get(select_by, select_by))}
+  · {_esc(summary.get("model_note", ""))}
+</div>
+{warning}
+<h2>结果</h2>
+{table}
+{("<h2>各组合净值曲线</h2>" + figures) if figures else ""}
+<p class="note">机器可读结果见同目录 <code>summary.json</code> 与 <code>results.csv</code>。</p>
+</body>
+</html>
+"""
+
+
+def _curve_png(payload: dict | None) -> str | None:
+    """把一条净值曲线画成 PNG 并转成 data URI。"""
+    if not payload or "datetime" not in payload:
+        return None
+    import io
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(9, 3.6))
+    x = payload["datetime"]
+    for column in payload:
+        if column == "datetime":
+            continue
+        values = payload[column]
+        ax.plot(x, values, linewidth=1.3, label=column)
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.autofmt_xdate()
+    fig.tight_layout()
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=110)
+    plt.close(fig)
+    import base64 as _base64
+
+    return "data:image/png;base64," + _base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def write_sweep_report(sweep_dir: Path, summary: dict, curves: dict[str, dict] | None = None) -> Path:
+    """写出扫描页 ``sweep.html``。"""
+    sweep_dir = Path(sweep_dir)
+    sweep_dir.mkdir(parents=True, exist_ok=True)
+    target = sweep_dir / "sweep.html"
+    target.write_text(render_sweep_report(summary, curves), encoding="utf-8")
+    return target
+
+
+COMPARE_METRIC_LABELS = {
+    "annualized_return": "年化收益",
+    "information_ratio": "信息比率 IR",
+    "max_drawdown": "最大回撤",
+    "excess_annualized_return": "超额年化",
+    "excess_information_ratio": "超额 IR",
+}
+
+
+def _equity_png(frames: dict[str, pd.DataFrame]) -> str | None:
+    """把多条净值曲线画在一张图上并转成 data URI。"""
+    import io
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+
+    usable = {k: v for k, v in frames.items() if v is not None and not v.empty}
+    if not usable:
+        return None
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    for run_id, frame in usable.items():
+        series = frame["account"].astype(float) if "account" in frame.columns else None
+        if series is None:
+            continue
+        base = series.iloc[0]
+        ax.plot(series.index, series / base if base else series, linewidth=1.3, label=run_id)
+    ax.set_title("Equity Curves (common window)")
+    ax.set_ylabel("Normalized Value")
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=8)
+    fig.autofmt_xdate()
+    fig.tight_layout()
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=110)
+    plt.close(fig)
+    import base64 as _base64
+
+    return "data:image/png;base64," + _base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def render_compare(data: dict) -> str:
+    """渲染多 run 对比页。"""
+    start, end = data["window"]
+    metrics = data.get("metrics") or {}
+    frames = data.get("frames") or {}
+    run_ids = list(data.get("run_ids") or [])
+
+    metric_keys = [key for key in COMPARE_METRIC_LABELS if any(key in (metrics.get(r) or {}) for r in run_ids)]
+    best = {}
+    for key in metric_keys:
+        values = [
+            float(metrics[r][key])
+            for r in run_ids
+            if key in (metrics.get(r) or {}) and metrics[r][key] == metrics[r][key]
+        ]
+        if values:
+            best[key] = max(values) if key != "max_drawdown" else min(values, key=abs)
+
+    header = "".join(f'<th class="num">{_esc(COMPARE_METRIC_LABELS[key])}</th>' for key in metric_keys)
+    body = []
+    for run_id in run_ids:
+        run_metrics = metrics.get(run_id) or {}
+        cells = [
+            f"<td>{_esc(run_id)}</td>",
+            f"<td>{_esc((data.get('spans') or {}).get(run_id, ''))}</td>",
+        ]
+        for key in metric_keys:
+            value = run_metrics.get(key)
+            text = _fmt(value)
+            if key in best and isinstance(value, (int, float)) and float(value) == best[key]:
+                text = f"<strong>{text}</strong>"
+            cells.append(f'<td class="num">{text}</td>')
+        body.append(f"<tr>{''.join(cells)}</tr>")
+
+    table = (
+        f"<table><thead><tr><th>run_id</th><th>原始区间</th>{header}</tr></thead><tbody>{''.join(body)}</tbody></table>"
+    )
+
+    diff_rows = []
+    for diff in data.get("differences") or []:
+        values = " | ".join(f"{_esc(run)}: {_esc(value)}" for run, value in diff["values"].items())
+        diff_rows.append(f"<tr><td>{_esc(diff['key'])}</td><td>{values}</td></tr>")
+    diff_table = (
+        f"<table><thead><tr><th>配置项</th><th>各 run 取值</th></tr></thead><tbody>{''.join(diff_rows)}</tbody></table>"
+    )
+    if not diff_rows:
+        diff_table = "<p class='note'>各 run 的配置完全相同</p>"
+
+    warning = ""
+    if data.get("warnings"):
+        items = "".join(f"<li>{_esc(item)}</li>" for item in data["warnings"])
+        warning = f'<div class="warning">部分 run 数据缺失：<ul>{items}</ul></div>'
+
+    curve = _equity_png(frames)
+    figure = _figure(curve, "Equity Curves") if curve else ""
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TideQuant 实验对比</title>
+<style>{STYLE}
+.warning {{ background: #fff3cd; border: 1px solid #f0c36d; color: #7a5b00;
+  padding: 10px 14px; border-radius: 10px; margin-bottom: 18px; }}
+@media (prefers-color-scheme: dark) {{
+  .warning {{ background: #3a2f12; border-color: #6b5518; color: #ffd980; }}
+}}
+</style>
+</head>
+<body>
+<h1>实验对比</h1>
+<div class="meta">
+  共 {len(run_ids)} 次运行 · 对比区间（共同区间）：<strong>{_esc(start.date())} ~ {_esc(end.date())}</strong>
+  · 指标已在共同区间上重算
+</div>
+{warning}
+<h2>净值曲线</h2>
+{figure}
+
+<h2>指标对比</h2>
+{table}
+
+<h2>参数差异</h2>
+<p class="note">只列出各 run 配置中取值不同的项。</p>
+{diff_table}
+</body>
+</html>
+"""
+
+
+def write_compare(root: Path | None = None, run_ids: list[str] | None = None) -> Path:
+    """生成 ``runs/compare.html``。"""
+    from tidequant.compare import build_compare
+    from tidequant.runs import iter_run_dirs, run_root
+
+    if run_ids is None:
+        run_ids = [d.name for d in iter_run_dirs(root)]
+    data = build_compare(run_ids, root)
+    target = run_root(root) / "compare.html"
+    target.write_text(render_compare(data), encoding="utf-8")
+    return target
 
 
 def _best_value(rows: list[dict], section: str, key: str) -> tuple[float, str] | None:

@@ -29,7 +29,7 @@ def _qlib_backtest(**kwargs: Any) -> Any:
     return backtest(**kwargs)
 
 
-def backtest_time_range(cfg: ExperimentConfig) -> tuple[str, str]:
+def backtest_time_range(cfg: ExperimentConfig, segment: str = "test") -> tuple[str, str]:
     """回测的时间区间。
 
     两个 qlib 约束决定了这里的取值：
@@ -46,10 +46,12 @@ def backtest_time_range(cfg: ExperimentConfig) -> tuple[str, str]:
     import pandas as pd
     from qlib.data import D
 
+    if not hasattr(cfg.segments, segment):
+        raise ValueError(f"未知区间: {segment}（可选: train/valid/test）")
     calendar = list(D.calendar(freq="day"))
     stamps = [pd.Timestamp(day) for day in calendar]
-    start = pd.Timestamp(cfg.segments.test[0])
-    end = pd.Timestamp(cfg.segments.test[1])
+    start = pd.Timestamp(getattr(cfg.segments, segment)[0])
+    end = pd.Timestamp(getattr(cfg.segments, segment)[1])
 
     start_index = bisect.bisect_left(stamps, start)
     end_index = bisect.bisect_right(stamps, end) - 1
@@ -57,17 +59,17 @@ def backtest_time_range(cfg: ExperimentConfig) -> tuple[str, str]:
         # 最后一天没有次日价格，向前退一个交易日
         end_index = len(stamps) - 2
     if end_index < start_index:
-        raise RuntimeError("回测区间无效：test 段在数据末尾之前没有任何可交易日")
-    return cfg.segments.test[0], str(stamps[end_index].date())
+        raise RuntimeError(f"回测区间无效：{segment} 段在数据末尾之前没有任何可交易日")
+    return str(getattr(cfg.segments, segment)[0]), str(stamps[end_index].date())
 
 
-def run_backtest(cfg: ExperimentConfig, pred: pd.Series) -> BacktestResult:
+def run_backtest(cfg: ExperimentConfig, pred: pd.Series, segment: str = "test") -> BacktestResult:
     """在 test 区间上跑组合回测。
 
     回测区间严格等于 ``segments.test``（上界按 qlib 的开区间约定平移一天）；
     任何空结果都直接报错，不产出空报告冒充成功。
     """
-    start_time, end_time = backtest_time_range(cfg)
+    start_time, end_time = backtest_time_range(cfg, segment)
     portfolio_dict, _indicator_dict = _qlib_backtest(
         start_time=start_time,
         end_time=end_time,
