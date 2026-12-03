@@ -67,18 +67,40 @@ def signal_metrics(pred: pd.Series, label: pd.Series) -> dict[str, Any]:
     return {"ic_mean": ic_mean, "ic_std": ic_std, "icir": icir, "n_days": int(len(valid))}
 
 
-def summarize_risk(risk: dict[str, Any]) -> dict[str, Any]:
-    """从 risk_analysis 的原始输出里挑出需要的三个指标。"""
+def _scalar(value: Any) -> float:
+    """从标量或长度为 1 的 Series 中取出 float。"""
+    if isinstance(value, pd.Series):
+        value = value.iloc[0]
+    return float(value)
+
+
+def summarize_risk(risk: Any) -> dict[str, Any]:
+    """从 risk_analysis 的输出里挑出需要的三个指标。
+
+    risk_analysis 返回的是 index 为指标名、列为 ``risk`` 的 DataFrame。
+    """
+    if isinstance(risk, pd.DataFrame):
+        risk = risk["risk"] if "risk" in risk.columns else risk.iloc[:, 0]
     return {
-        "annualized_return": float(risk.get("annualized_return", float("nan"))),
-        "information_ratio": float(risk.get("information_ratio", float("nan"))),
-        "max_drawdown": float(risk.get("max_drawdown", float("nan"))),
+        "annualized_return": _scalar(risk["annualized_return"]),
+        "information_ratio": _scalar(risk["information_ratio"]),
+        "max_drawdown": _scalar(risk["max_drawdown"]),
     }
 
 
 def portfolio_metrics(report_normal: pd.DataFrame) -> dict[str, Any]:
-    """组合层风险指标（年化收益、信息比率、最大回撤）。"""
+    """组合层风险指标（年化收益、信息比率、最大回撤）。
+
+    ``qlib.contrib.evaluate.risk_analysis`` 接受的是**日收益序列**（Series），
+    不是组合日报 DataFrame；同时额外给出相对基准的超额收益指标。
+    """
     from qlib.contrib.evaluate import risk_analysis
 
-    risk = risk_analysis(report_normal, freq="day")
-    return summarize_risk(risk)
+    returns = report_normal["return"].astype(float)
+    metrics = summarize_risk(risk_analysis(returns, freq="day"))
+    if "bench" in report_normal.columns:
+        excess = returns - report_normal["bench"].astype(float)
+        excess_metrics = summarize_risk(risk_analysis(excess, freq="day"))
+        metrics["excess_annualized_return"] = excess_metrics["annualized_return"]
+        metrics["excess_information_ratio"] = excess_metrics["information_ratio"]
+    return metrics

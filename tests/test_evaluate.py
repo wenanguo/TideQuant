@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import pandas as pd
 
 from tidequant.evaluate import align_pred_label, ic_series, signal_metrics
@@ -54,3 +55,17 @@ def test_signal_metrics_computes_icir():
     assert metrics["n_days"] == 20
     assert -1.0 <= metrics["ic_mean"] <= 1.0
     assert metrics["icir"] is not None
+
+
+def test_portfolio_metrics_uses_return_column():
+    from tidequant.evaluate import portfolio_metrics
+
+    idx = pd.date_range("2020-01-01", periods=10, freq="B")
+    df = pd.DataFrame(
+        {"return": [0.01] * 10, "bench": [0.0] * 10, "account": [1e9] * 10},
+        index=idx,
+    )
+    metrics = portfolio_metrics(df)
+    assert metrics["annualized_return"] == pytest.approx(0.01 * 238)
+    assert metrics["max_drawdown"] == pytest.approx(0.0)
+    assert metrics["information_ratio"] > 0

@@ -1,0 +1,78 @@
+"""流水线编排：数据 → 训练 → 预测 → 评估 → 回测 → 归档。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from tidequant.config import ExperimentConfig
+from tidequant.dataset import build_dataset, build_handler, fetch_label
+from tidequant.evaluate import ic_series, portfolio_metrics, signal_metrics
+from tidequant.model import build_model
+from tidequant.report import build_summary, write_run_artifacts
+from tidequant.runs import append_index, new_run_id, run_dir, run_root
+from tidequant.runtime import ensure_dirs, experiment_recorder, init_qlib, resolve_provider_uri, sqlite_uri
+
+STAGES = ["init", "dataset", "train", "predict", "evaluate", "backtest", "report"]
+
+
+@dataclass
+class RunResult:
+    """一次运行的结果。"""
+
+    run_id: str
+    run_dir: Path
+    summary: dict[str, Any]
+
+
+def run_pipeline_dry(cfg: ExperimentConfig) -> dict[str, Any]:
+    """只做配置与数据校验，返回将要执行的阶段计划。"""
+    resolve_provider_uri(cfg.data)
+    return {
+        "stages": list(STAGES),
+        "train": (cfg.segments.train[0], cfg.segments.train[1]),
+        "valid": (cfg.segments.valid[0], cfg.segments.valid[1]),
+        "test": (cfg.segments.test[0], cfg.segments.test[1]),
+        "backtest": (cfg.segments.test[0], cfg.segments.test[1]),
+        "universe": cfg.data.universe,
+        "experiment": cfg.experiment.name,
+    }
+
+
+def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult:
+    """跑完整流水线并把产物落到 ``runs/<run_id>/``。"""
+    provider_uri = resolve_provider_uri(cfg.data)
+    dirs = ensure_dirs(run_root(root).parent)
+    init_qlib(provider_uri, dirs["cache"], cfg.data.region)
+
+    run_id = new_run_id(cfg.experiment.name, cfg.experiment.tag)
+    target_dir = run_dir(run_id, root)
+    mlflow_uri = sqlite_uri(dirs["tidequant"] / "mlflow.db")
+
+    with experiment_recorder(cfg.experiment.name, mlflow_uri):
+        handler = build_handler(cfg)
+        dataset = build_dataset(cfg, handler)
+        model = build_model(cfg)
+        model.fit(dataset)
+        pred = model.predict(dataset, segment="test")
+        label = fetch_label(cfg)
+        signal = signal_metrics(pred, label)
+        ic = ic_series(pred, label)
+
+        from tidequant.backtest import run_backtest
+
+        backtest_result = run_backtest(cfg, pred)
+        portfolio = portfolio_metrics(backtest_result.report_normal)
+
+    summary = build_summary(cfg, run_id, portfolio, signal)
+    write_run_artifacts(
+        target_dir,
+        summary,
+        cfg,
+        backtest_result.report_normal,
+        backtest_result.positions,
+        ic,
+    )
+    append_index(summary, root)
+    return RunResult(run_id=run_id, run_dir=target_dir, summary=summary)
