@@ -1,0 +1,131 @@
+"""产物落盘：summary.json、CSV 与图表。"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import pandas as pd
+import yaml
+
+from tidequant.config import ExperimentConfig, config_to_dict
+
+
+def _qlib_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("pyqlib")
+    except Exception:  # noqa: BLE001 - 版本信息缺失不应让整次运行失败
+        return "unknown"
+
+
+def build_summary(
+    cfg: ExperimentConfig,
+    run_id: str,
+    portfolio: dict[str, Any],
+    signal: dict[str, Any],
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """组装 summary.json 的内容（唯一权威结果文件）。"""
+    summary: dict[str, Any] = {
+        "run_id": run_id,
+        "experiment": cfg.experiment.name,
+        "tag": cfg.experiment.tag,
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+        "qlib_version": _qlib_version(),
+        "segments": {
+            "train": list(cfg.segments.train),
+            "valid": list(cfg.segments.valid),
+            "test": list(cfg.segments.test),
+        },
+        "portfolio": dict(portfolio or {}),
+        "signal": dict(signal or {}),
+        "config": config_to_dict(cfg),
+    }
+    if extra:
+        summary.update(extra)
+    return summary
+
+
+def _equity_frame(report_normal: pd.DataFrame) -> pd.DataFrame:
+    """从组合日报里抽出归一化的净值与基准净值。"""
+    frame = pd.DataFrame(index=report_normal.index)
+    for source, target in (("value", "strategy"), ("account", "strategy"), ("bench", "benchmark")):
+        if source in report_normal.columns and target not in frame.columns:
+            series = report_normal[source].astype(float)
+            base = series.iloc[0]
+            frame[target] = series / base if base else series
+    return frame
+
+
+def _plot_equity(report_normal: pd.DataFrame, path: Path) -> None:
+    from matplotlib import pyplot as plt
+
+    frame = _equity_frame(report_normal)
+    fig, ax = plt.subplots(figsize=(10, 5))
+    if "strategy" in frame.columns:
+        ax.plot(frame.index, frame["strategy"], label="Strategy", linewidth=1.4)
+    if "benchmark" in frame.columns:
+        ax.plot(frame.index, frame["benchmark"], label="Benchmark", linewidth=1.0, alpha=0.8)
+    ax.set_title("Equity Curve")
+    ax.set_xlabel("Date")
+    ax.set_ylabel("Normalized Value")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.autofmt_xdate()
+    fig.tight_layout()
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+
+
+def _plot_ic(ic: pd.Series, path: Path) -> None:
+    from matplotlib import pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(10, 4))
+    if ic is not None and len(ic):
+        ax.plot(ic.index, ic.values, linewidth=0.9, label="IC", alpha=0.8)
+        rolling = ic.rolling(window=20, min_periods=5).mean()
+        ax.plot(rolling.index, rolling.values, linewidth=1.4, label="IC MA20")
+    ax.axhline(0.0, color="gray", linewidth=0.8, linestyle="--")
+    ax.set_title("Information Coefficient")
+    ax.set_xlabel("Date")
+    ax.set_ylabel("IC")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.autofmt_xdate()
+    fig.tight_layout()
+    fig.savefig(path, dpi=120)
+    plt.close(fig)
+
+
+def write_run_artifacts(
+    run_dir_path: Path,
+    summary: dict[str, Any],
+    cfg: ExperimentConfig,
+    report_normal: pd.DataFrame,
+    positions: pd.DataFrame,
+    ic: pd.Series,
+) -> None:
+    """把一次运行的全部产物写入 run 目录。"""
+    target = Path(run_dir_path)
+    target.mkdir(parents=True, exist_ok=True)
+
+    (target / "config.yaml").write_text(
+        yaml.safe_dump(config_to_dict(cfg), allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+    (target / "summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8",
+    )
+    report_normal.to_csv(target / "report_normal.csv", encoding="utf-8")
+    positions.to_csv(target / "positions.csv", index=False, encoding="utf-8")
+    _plot_equity(report_normal, target / "equity.png")
+    _plot_ic(ic, target / "ic.png")
