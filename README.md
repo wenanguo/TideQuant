@@ -6,134 +6,246 @@
 数据 → 特征 → 训练 → 信号 → 组合 → 回测 → 评估 → 归档
 ```
 
-## 环境要求
+qlib 提供内核（数据 / 特征 / 模型 / 回测 / 风险指标），本项目提供门面（配置、编排、产物、HTML 报告、参数扫描、实验对比）。
+
+---
+
+## 30 秒上手
+
+```bash
+uv sync                                        # 安装依赖（首次）
+uv run tq doctor                               # 自检：依赖 + 本地数据
+uv run tq run configs/baseline_lightgbm.yaml   # 跑一次完整实验（约 3 分钟）
+# 浏览器打开 runs/index.html 看结果
+```
+
+---
+
+## 手工运行的完整主线
+
+### 第 0 步：确认环境与数据
+
+```bash
+uv run tq doctor
+```
+
+输出逐项列出 Python 版本、pyqlib/mlflow 版本、provider 目录、交易日历、股票池、标的数量。
+任何一项 `FAIL` 时命令以退出码 1 结束 —— **先修好再往下走**。
+
+数据来自本机 `~/.qlib/qlib_data/cn_data`（A 股日频 3875 只，1999-11-10 ~ 2020-09-25，含 `csi100 / csi300 / csi500 / all` 池）。
+本项目**不含任何数据下载逻辑**，也不会联网取数。换机器时需要自行准备这份数据。
+
+### 第 1 步：改配置
+
+所有实验参数集中在 `configs/*.yaml`，**这是唯一的配置来源**。基线配置长这样：
+
+```yaml
+experiment: {name, tag, seed}          # 运行名 / 标记 / 随机种子
+data:       {provider_uri, region, universe, cache_dir}
+handler:    {name, custom_features, label}
+segments:   {train, valid, test}        # 三个区间的起止日期
+model:      {class, module_path, kwargs} # qlib 模型与超参
+strategy:   {class, module_path, kwargs} # 组合策略（TopkDropoutStrategy 等）
+backtest:   {benchmark, account, exchange_kwargs}
+sweep:      {params, select_by, segment} # 参数扫描网格
+```
+
+最常改的三处：
+
+| 想改什么 | 改哪里 |
+|---|---|
+| 股票池 | `data.universe`（`csi300` / `csi500` / `csi100` / `all`） |
+| 训练/验证/测试区间 | `segments.train` / `valid` / `test` |
+| 持有多少只、换多少只 | `strategy.kwargs.topk` / `n_drop` |
+| 模型超参 | `model.kwargs.*`（LightGBM 参数） |
+| 交易成本 | `backtest.exchange_kwargs.open_cost` / `close_cost` |
+
+**三段的分工（防泄漏的关键）**
+
+- `train` —— 训练模型
+- `valid` —— LightGBM 的 early stopping 用它；**扫参也只用它**
+- `test` —— 只在最后跑一次，**所有对外报告的指标都来自这里**
+
+在 test 段上挑参数，等于把 test 变成调参集，之后报出的「样本外收益」将失去意义。
+
+### 第 2 步：先干跑，确认计划无误
+
+```bash
+uv run tq run configs/baseline_lightgbm.yaml --dry-run
+```
+
+只校验配置和数据位置，打印区间与阶段计划，不训练。改完配置先跑这一条，省得等三分钟才发现写错了。
+
+### 第 3 步：正式跑
+
+```bash
+uv run tq run configs/baseline_lightgbm.yaml --tag myexp
+```
+
+想临时改一两个参数而不动文件：
+
+```bash
+uv run tq run configs/baseline_lightgbm.yaml \
+  --override strategy.kwargs.topk=20 \
+  --override model.kwargs.num_boost_round=300
+```
+
+`--override` 只能改**已存在**的配置项（未知路径会直接报错），且暂不支持改列表元素（如 `segments.test`）—— 那类请直接编辑 YAML。
+
+### 第 4 步：看结果
+
+```bash
+# 浏览器打开总览页，点 run_id 进详情
+runs/index.html
+```
+
+每次运行会产出：
+
+```
+runs/<run_id>/
+  report.html        自包含 HTML 报告（指标卡 + 净值图 + IC 图 + 配置明细 + 持仓摘要）★ 先看这个
+  summary.json       唯一权威结果（机器可读）
+  config.yaml        本次运行的完整配置快照（可直接复现）
+  report_normal.csv  组合日报（净值/收益/换手/成本/基准）
+  positions.csv      每日持仓明细
+  equity.png         净值曲线
+  ic.png             IC 序列
+```
+
+`report.html` 是**单个自包含文件**（图已 base64 内嵌），双击即可打开，也可以直接发给别人。
+
+### 第 5 步：扫参 → 对比
+
+```bash
+uv run tq sweep      # 在 valid 段扫策略参数，产出 runs/sweeps/<id>/sweep.html
+uv run tq compare    # 横向对比所有 run，产出 runs/compare.html
+```
+
+- `sweep` **训练一次、扫描多次**（组合参数回测只要几秒，不必重训），结果按 `sweep.select_by` 排序，最优组合标 🏆。
+  想连 test 段一起扫必须显式加 `--include-test`，页面会挂黄色警告条。
+- `compare` 在**各 run 的共同日期区间**上重算指标与曲线保证可比，并列出**配置差异项**（只列取值不同的）。
+
+### 第 6 步：历史运行
+
+```bash
+uv run tq list            # 终端表格
+uv run tq report          # 给历史 run 补生成 HTML 报告 + 重建索引页
+```
+
+---
+
+## 命令参考
+
+| 命令 | 作用 | 关键参数 |
+|---|---|---|
+| `tq doctor` | 环境与数据自检 | — |
+| `tq run <config>` | 跑一次完整实验 | `--tag` `--override`（可重复） `--dry-run` |
+| `tq report` | 补生成 HTML 报告 + 重建索引 | `--all`（强制全量重建） |
+| `tq sweep [config]` | 策略参数扫描（默认 valid 段） | `--include-test` |
+| `tq compare` | 多 run 横向对比 | `--runs id1,id2` |
+| `tq list` | 列出历史运行 | — |
+
+也可以不用 CLI，直接当库用：
+
+```python
+from tidequant.config import load_config
+from tidequant.pipeline import run_experiment
+
+cfg = load_config("configs/baseline_lightgbm.yaml")
+cfg.experiment.tag = "mytry"
+res = run_experiment(cfg)
+print(res.summary["portfolio"], res.summary["signal"])
+print(res.run_dir)          # 产物目录
+```
+
+单步拆开调：`build_handler` → `build_dataset` → `build_model` → `model.fit` → `model.predict` → `run_backtest` → `portfolio_metrics` / `signal_metrics` → `write_run_artifacts`。
+
+---
+
+## 环境与安装
 
 - Python 3.12（`uv python pin 3.12`）
 - [uv](https://docs.astral.sh/uv/)
 - 本机 qlib 样例数据：`~/.qlib/qlib_data/cn_data`
-  （A 股日频，3875 只，1999-11-10 ~ 2020-09-25，含 `csi100 / csi300 / csi500 / all` 股票池）
-  本项目**不包含任何数据下载逻辑**，也不会联网取数。
-
-## 安装
 
 ```bash
 uv sync
 ```
 
-构建后端用的是 uv 自带的 `uv_build`，**不需要从 PyPI 下载构建依赖**；依赖版本由
-`uv.lock` 锁定。因此在 PyPI 不可达（网络受限/代理故障）的环境下，只要 uv 缓存里
-已有对应的 wheel，仍可正常安装：
+构建后端用 uv 自带的 `uv_build`，**不需要从 PyPI 下载构建依赖**；依赖版本由 `uv.lock` 锁定。因此在 PyPI 不可达（网络受限/代理故障）时，只要缓存里有对应 wheel 仍能装上：
 
 ```bash
 uv sync --offline        # 只用本地缓存，不访问网络
 uv sync --locked         # 严格按 uv.lock 安装，不重新解析依赖
 ```
 
-## 快速开始
-
-```bash
-uv run tq doctor          # 检查依赖与本地数据是否就绪
-uv run tq run configs/baseline_lightgbm.yaml   # 跑一次完整实验
-uv run tq list            # 查看历史运行
-uv run tq report          # 补生成 HTML 报告并重建索引页
-uv run tq sweep           # 扫描策略参数（默认在 valid 段）
-uv run tq compare         # 横向对比多次运行
-```
-
-跑完实验后直接用浏览器打开 `runs/index.html` 就能看总览，点进某个 run 看详情；
-详情页是**单个自包含 HTML 文件**（图已内嵌），可以直接发给别人。
-
-### 参数扫描与实验对比
-
-```yaml
-# configs/baseline_lightgbm.yaml
-sweep:
-  params:
-    strategy.kwargs.topk: [20, 50]
-    strategy.kwargs.n_drop: [5]
-  select_by: information_ratio
-  segment: valid
-```
-
-```bash
-uv run tq sweep                 # 在 valid 段扫描，产出 runs/sweeps/<id>/{summary.json,results.csv,sweep.html}
-uv run tq sweep --include-test  # 额外扫 test 段（结果不可作为样本外结论）
-uv run tq compare               # 横向对比，产出 runs/compare.html
-uv run tq compare --runs <id1>,<id2>
-```
-
-**防泄漏纪律**：扫参**默认只在 valid 段**做 —— 用 test 段选参数等于把 test 变成调参集，
-之后报出的样本外收益将失去意义。`--include-test` 必须显式开启，页面与输出都会带警告。
-`sweep` 页面与 `results.csv` 里始终标注实际扫描区间。
-
-`tq compare` 会在**各 run 的共同日期区间**上重算指标与曲线，保证可比；页面同时列出
-各 run 的原始区间与**配置差异项**（只列取值不同的）。
-
-`tq run` 支持：
-
-| 参数 | 说明 |
-|---|---|
-| `--tag TEXT` | 给本次运行加人工标记 |
-| `--override path=value` | 临时覆盖配置项，可重复，如 `--override model.kwargs.num_boost_round=300` |
-| `--dry-run` | 只校验配置并打印执行计划，不训练 |
-
-## 产物
-
-每次运行落在 `runs/<run_id>/`：
-
-| 文件 | 内容 |
-|---|---|
-| `report.html` | **自包含 HTML 报告**：指标卡 + 净值图 + IC 图 + 配置明细 + 持仓摘要，单文件可直接打开或转发 |
-| `summary.json` | **唯一权威结果**：组合指标、信号指标、配置快照、运行元信息 |
-| `config.yaml` | 解析后的完整配置快照（可直接复现该次运行） |
-| `report_normal.csv` | 组合日报（净值、收益、换手、成本、基准） |
-| `positions.csv` | 每日持仓明细（datetime / instrument / amount） |
-| `equity.png` | 组合净值 vs 基准 |
-| `ic.png` | IC 序列与 20 日滚动均值 |
-
-`runs/index.jsonl` 是所有运行的索引，`tq list` 读的就是它；
-`runs/index.html` 是同一份数据的可视化总览页，点 run_id 可进入该次运行的详情页。
+---
 
 ## 目录结构
 
 ```
 configs/            实验配置（YAML，唯一配置来源）
 src/tidequant/
-  cli.py            tq 命令：doctor / run / list
+  cli.py            tq 命令：doctor / run / report / sweep / compare / list
   config.py         配置模型、YAML 加载、点分路径覆盖
   runtime.py        provider 解析、缓存目录、qlib.init、mlflow 会话、环境自检
   dataset.py        Alpha158 特征处理与 train/valid/test 三段 DatasetH
   model.py          qlib 模型实例化
-  strategy.py       TopK 组合策略
-  backtest.py       qlib 回测执行
+  strategy.py       组合策略构造
+  backtest.py       qlib 回测执行（区间可参数化）
   evaluate.py       IC / ICIR / 风险指标（信号层为纯函数，不依赖 qlib）
-  report.py         summary.json / CSV / 图表落盘
-  html_report.py    自包含 HTML 报告（详情页 / 索引页 / 扫描页 / 对比页），零新增依赖
+  report.py         summary.json / CSV / PNG 落盘
+  html_report.py    HTML 报告（详情页 / 索引页 / 扫描页 / 对比页），零新增依赖
   sweep.py          策略参数扫描（训练一次，扫描多组组合）
   compare.py        多 run 对比（共同区间对齐、指标重算、参数差异）
   runs.py           run_id、run 目录、运行索引
   pipeline.py       端到端编排
 tests/              单测 + 端到端 smoke（slow 标记）
 runs/               运行产物（不入库）
+docs/superpowers/   设计文档与实施计划
 ```
+
+---
 
 ## 测试与检查
 
 ```bash
-uv run pytest              # 默认跳过 slow 用例
-uv run pytest -m slow      # 跑端到端 smoke（会真实训练并回测）
+uv run pytest              # 单测（默认跳过 slow）
+uv run pytest -m slow      # 端到端：真实训练 + 回测 + 落盘（约 3–4 分钟）
 uv run ruff check .
 uv run ruff format --check .
 ```
 
-## 当前边界（MVP）
+---
 
-- 只做日频 A 股、离线研究，**不含实盘 / 模拟盘 / 下单**
+## 常见问题
+
+| 现象 | 原因与处理 |
+|---|---|
+| `uv sync` 报 `Failed to fetch https://pypi.org/simple/...` | 网络不通。用 `uv sync --offline`（缓存里通常都有）；加新依赖时才必须联网 |
+| `tq doctor` 报 provider 目录缺失 | 需要本机有 `~/.qlib/qlib_data/cn_data`；本项目不提供下载 |
+| 跑一次要好几分钟 | Alpha158 特征计算 + LightGBM 训练是大头；特征缓存后约 3 分钟（实测 179 秒） |
+| `tq run` 报未知配置路径 | `--override` 只能覆盖已存在的项，且不能改列表元素 —— 改 YAML |
+| 组合日报最后一天不在结果里 | 数据最后一个交易日没有次日价格，无法成交，回测区间自动回退一天 |
+| 扫描结果不敢用 | 确认扫描区间是 `valid`；`--include-test` 的结果不是样本外结论 |
+
+---
+
+## 当前边界
+
+- 只做**日频 A 股离线研究**，不含实盘 / 模拟盘 / 下单
 - 模型限定 `LGBModel`（LightGBM）与 `LinearModel`（不装 torch）
-- `handler.custom_features`（自定义特征）尚未实现，传入非空会明确报错
-- 实验对比台（`tq compare`）、分层回测与 IC 衰减分析留作后续扩展
+- `handler.custom_features`（自定义特征）未实现，传入非空会明确报错
+- 未实现：模型超参扫描（每组需重训）、多 seed / 多窗口稳健性检验、分层回测与 IC 衰减分析、实盘接口
 
-## 文档
+---
 
-- 设计文档：`docs/superpowers/specs/2026-12-03-tidequant-mvp-design.md`
-- 实施计划：`docs/superpowers/plans/2026-12-03-tidequant-mvp.md`
+## 文档索引
+
+设计文档（`docs/superpowers/specs/`）与实施计划（`docs/superpowers/plans/`）：
+
+| 主题 | 设计 | 计划 |
+|---|---|---|
+| MVP 框架（数据→回测→归档） | `2026-12-03-tidequant-mvp-design.md` | `2026-12-03-tidequant-mvp.md` |
+| HTML 报告（详情页 / 索引页） | `2026-12-03-html-report-design.md` | `2026-12-03-html-report.md` |
+| 对比台与参数扫描 | `2026-12-03-compare-and-sweep-design.md` | `2026-12-03-compare-and-sweep.md` |
