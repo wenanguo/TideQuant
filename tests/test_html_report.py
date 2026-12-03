@@ -106,3 +106,24 @@ def test_write_run_report_creates_file(tmp_path):
     out = write_run_report(run_dir)
     assert out == run_dir / "report.html"
     assert out.exists()
+
+
+def test_render_sweep_report_shows_segment_and_test_warning():
+    from tidequant.html_report import render_sweep_report
+
+    summary = {
+        "sweep_id": "s1",
+        "experiment": "exp",
+        "segment": "valid",
+        "include_test": True,
+        "select_by": "information_ratio",
+        "grid": {"strategy.kwargs.topk": [20, 50]},
+        "results": [
+            {"params": {"strategy.kwargs.topk": 20}, "segment": "valid", "portfolio": {"information_ratio": 0.4}},
+            {"params": {"strategy.kwargs.topk": 50}, "segment": "valid", "portfolio": {"information_ratio": 0.9}},
+        ],
+    }
+    html = render_sweep_report(summary)
+    assert "valid" in html
+    assert "test" in html  # 警告必须提到 test 段
+    assert "0.9" in html

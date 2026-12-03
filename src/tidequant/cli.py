@@ -79,6 +79,27 @@ def report_command(
     typer.echo(f"生成/更新了 {generated} 个 run 的报告，索引页: {index}")
 
 
+@app.command(name="sweep")
+def sweep_command(
+    config: Path = typer.Argument(
+        Path("configs/baseline_lightgbm.yaml"), exists=True, readable=True, help="实验配置文件 (YAML)"
+    ),
+    include_test: bool = typer.Option(False, "--include-test", help="额外在 test 段扫描（结果不可作为样本外结论）"),
+) -> None:
+    """扫描策略参数（默认只在 valid 段，避免把 test 变成调参集）。"""
+    from tidequant.sweep import run_sweep
+
+    cfg = load_config(config)
+    result = run_sweep(cfg, include_test=include_test)
+    typer.echo(f"sweep_id: {result.sweep_id}")
+    typer.echo(f"扫描区间: {cfg.sweep.segment}" + ("（含 test 段，仅供参考）" if include_test else ""))
+    typer.echo(f"产物目录: {result.sweep_dir}")
+    if result.best:
+        typer.echo(f"最优组合: {result.best['params']}")
+        for key, value in (result.best.get("portfolio") or {}).items():
+            typer.echo(f"  {key}: {value}")
+
+
 @app.command(name="list")
 def list_runs_command() -> None:
     """列出历史运行。"""
