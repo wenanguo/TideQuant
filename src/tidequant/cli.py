@@ -1,15 +1,91 @@
+"""tq 命令行入口。"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Optional
+
 import typer
 
-app = typer.Typer(no_args_is_help=True)
+from tidequant.config import load_config
+from tidequant.pipeline import run_experiment, run_pipeline_dry
+from tidequant.runs import list_runs
+from tidequant.runtime import check_environment, resolve_provider_uri
+
+app = typer.Typer(no_args_is_help=True, help="TideQuant：基于 qlib 的量化研究框架")
 
 
 @app.command()
 def doctor() -> None:
-    """检查运行环境与数据可用性。"""
-    typer.echo("doctor: not implemented yet")
+    """检查运行环境与本地数据可用性。"""
+    from tidequant.runtime import DEFAULT_PROVIDER_URI
+
+    results = check_environment(DEFAULT_PROVIDER_URI)
+    for item in results:
+        typer.echo(f"[{'ok' if item.ok else 'FAIL'}] {item.name}: {item.detail}")
+    if not all(item.ok for item in results):
+        raise typer.Exit(1)
+
+
+@app.command()
+def run(
+    config: Path = typer.Argument(..., exists=True, readable=True, help="实验配置文件 (YAML)"),
+    tag: Optional[str] = typer.Option(None, "--tag", help="给本次运行加一个人工标记"),
+    override: Optional[list[str]] = typer.Option(None, "--override", help="覆盖配置项，如 model.kwargs.num_boost_round=300"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="只校验配置并打印执行计划，不训练"),
+) -> None:
+    """运行一次实验。"""
+    overrides = list(override or [])
+    cfg = load_config(config, overrides)
+    if tag:
+        cfg.experiment.tag = tag
+
+    if dry_run:
+        plan = run_pipeline_dry(cfg)
+        typer.echo(f"experiment: {plan['experiment']}")
+        typer.echo(f"universe:  {plan['universe']}")
+        typer.echo(f"train:     {plan['train'][0]} ~ {plan['train'][1]}")
+        typer.echo(f"valid:     {plan['valid'][0]} ~ {plan['valid'][1]}")
+        typer.echo(f"test:      {plan['test'][0]} ~ {plan['test'][1]}")
+        typer.echo(f"stages:    {' -> '.join(plan['stages'])}")
+        return
+
+    result = run_experiment(cfg)
+    typer.echo(f"run_id: {result.run_id}")
+    typer.echo(f"产物目录: {result.run_dir}")
+    for section in ("portfolio", "signal"):
+        for key, value in result.summary.get(section, {}).items():
+            typer.echo(f"  {section}.{key}: {value}")
+
+
+@app.command(name="list")
+def list_runs_command() -> None:
+    """列出历史运行。"""
+    rows = list_runs()
+    if not rows:
+        typer.echo("还没有任何运行记录")
+        return
+    for row in rows:
+        portfolio = row.get("portfolio", {}) or {}
+        signal = row.get("signal", {}) or {}
+        typer.echo(
+            f"{row.get('run_id', '')}  {row.get('experiment', '')}  "
+            f"{row.get('created_at', '')}  "
+            f"annualized_return={portfolio.get('annualized_return', '')}  "
+            f"ic_mean={signal.get('ic_mean', '')}"
+        )
 
 
 def main() -> None:
+    # Windows 控制台默认是 GBK，中文输出会乱码；统一按 UTF-8 输出。
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8")
+            except (ValueError, OSError):
+                pass
     app()
 
 
