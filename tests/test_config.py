@@ -68,7 +68,9 @@ def test_config_to_dict_restores_class_key():
 
 
 def test_sweep_config_defaults_and_parsing(tmp_path):
-    cfg = load_config("configs/baseline_lightgbm.yaml")
+    empty = tmp_path / "plain.yaml"
+    empty.write_text("experiment:\n  name: x\n", encoding="utf-8")
+    cfg = load_config(empty)
     assert cfg.sweep.params == {}
     assert cfg.sweep.select_by == "information_ratio"
     assert cfg.sweep.segment == "valid"

@@ -49,3 +49,11 @@ backtest:
     open_cost: 0.0005
     close_cost: 0.0015
     min_cost: 5
+
+sweep:
+  # 在 valid 段扫描策略参数（训练一次，全部组合共用同一份模型与预测值）
+  params:
+    strategy.kwargs.topk: [20, 50]
+    strategy.kwargs.n_drop: [5]
+  select_by: information_ratio
+  segment: valid
