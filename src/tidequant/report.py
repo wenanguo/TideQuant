@@ -54,21 +54,28 @@ def build_summary(
     return summary
 
 
-def _equity_frame(report_normal: pd.DataFrame) -> pd.DataFrame:
-    """从组合日报里抽出归一化的净值与基准净值。"""
+def equity_frame(report_normal: pd.DataFrame) -> pd.DataFrame:
+    """从组合日报里抽出归一化的策略净值与基准净值。
+
+    qlib 的组合日报里：
+    - ``account`` 是总资产（持仓市值 + 现金），用它归一化成策略净值；
+    - ``bench`` 是基准的**日收益**，需要累乘才得到基准净值；
+    - ``value`` 只是持仓市值（不含现金），不能用来画净值曲线。
+    """
     frame = pd.DataFrame(index=report_normal.index)
-    for source, target in (("value", "strategy"), ("account", "strategy"), ("bench", "benchmark")):
-        if source in report_normal.columns and target not in frame.columns:
-            series = report_normal[source].astype(float)
-            base = series.iloc[0]
-            frame[target] = series / base if base else series
+    if "account" in report_normal.columns:
+        account = report_normal["account"].astype(float)
+        base = account.iloc[0]
+        frame["strategy"] = account / base if base else account
+    if "bench" in report_normal.columns:
+        frame["benchmark"] = (1.0 + report_normal["bench"].astype(float)).cumprod()
     return frame
 
 
 def _plot_equity(report_normal: pd.DataFrame, path: Path) -> None:
     from matplotlib import pyplot as plt
 
-    frame = _equity_frame(report_normal)
+    frame = equity_frame(report_normal)
     fig, ax = plt.subplots(figsize=(10, 5))
     if "strategy" in frame.columns:
         ax.plot(frame.index, frame["strategy"], label="Strategy", linewidth=1.4)

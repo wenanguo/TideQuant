@@ -40,3 +40,26 @@ def test_write_run_artifacts_creates_all_files(tmp_path):
         assert (tmp_path / name).exists(), name
     data = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
     assert data["run_id"] == "rid"
+
+
+def test_equity_frame_normalizes_account_and_compounds_benchmark():
+    from tidequant.report import equity_frame
+
+    idx = pd.to_datetime(["2020-01-02", "2020-01-03", "2020-01-06"])
+    df = pd.DataFrame(
+        {
+            "account": [1.0e9, 1.1e9, 1.21e9],
+            "value": [0.0, 9.0e8, 1.0e9],  # 持仓市值，不含现金
+            "cash": [1.0e9, 2.0e8, 2.1e8],
+            "bench": [0.0, 0.01, 0.01],  # 基准的日收益
+        },
+        index=idx,
+    )
+    frame = equity_frame(df)
+    # 策略净值用总资产归一化（首日 = 1.0），不能用只含持仓市值的 value 列
+    assert frame["strategy"].iloc[0] == 1.0
+    assert frame["strategy"].iloc[1] == 1.1
+    # 基准是日收益，需要累乘成净值
+    assert frame["benchmark"].iloc[0] == 1.0
+    assert abs(frame["benchmark"].iloc[1] - 1.01) < 1e-9
+    assert abs(frame["benchmark"].iloc[2] - 1.0201) < 1e-9
