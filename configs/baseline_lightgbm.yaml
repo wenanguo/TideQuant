@@ -1,0 +1,51 @@
+experiment:
+  name: baseline_lightgbm
+  tag: null
+  seed: 42
+
+data:
+  provider_uri: null
+  region: cn
+  universe: csi300
+  cache_dir: .tidequant/cache
+
+handler:
+  name: alpha158
+  custom_features: []
+  label: "Ref($close, -2)/Ref($close, -1) - 1"
+
+segments:
+  train: ["2008-01-01", "2014-12-31"]
+  valid: ["2015-01-01", "2016-12-31"]
+  test: ["2017-01-01", "2020-09-25"]
+
+model:
+  class: LGBModel
+  module_path: qlib.contrib.model.gbdt
+  kwargs:
+    loss: mse
+    colsample_bytree: 0.8879
+    learning_rate: 0.02
+    subsample: 0.8789
+    num_leaves: 20
+    num_boost_round: 200
+    early_stopping_rounds: 50
+
+strategy:
+  class: TopkDropoutStrategy
+  module_path: qlib.contrib.strategy
+  kwargs:
+    topk: 50
+    n_drop: 5
+    hold_thresh: 1
+
+backtest:
+  benchmark: SH000300
+  account: 1000000000
+  exchange_kwargs:
+    freq: day
+    limit_threshold: 0.095
+    deal_price: close
+    open_cost: 0.0005
+    close_cost: 0.0015
+    min_cost: 5

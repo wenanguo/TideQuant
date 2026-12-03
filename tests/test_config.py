@@ -1,0 +1,67 @@
+import pytest
+from pydantic import ValidationError
+
+from tidequant.config import apply_overrides, config_to_dict, load_config
+
+
+def test_load_baseline_config():
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    assert cfg.experiment.name == "baseline_lightgbm"
+    assert cfg.data.universe == "csi300"
+    assert cfg.model.class_ == "LGBModel"
+    assert cfg.strategy.kwargs["topk"] == 50
+    assert cfg.segments.test == ["2017-01-01", "2020-09-25"]
+    assert cfg.backtest.exchange_kwargs["open_cost"] == 0.0005
+
+
+def test_missing_required_field_raises_with_field_path(tmp_path):
+    p = tmp_path / "bad.yaml"
+    p.write_text("experiment:\n  tag: x\n", encoding="utf-8")
+    with pytest.raises(ValidationError) as exc:
+        load_config(p)
+    assert "experiment.name" in str(exc.value)
+
+
+def test_unknown_field_raises(tmp_path):
+    p = tmp_path / "bad.yaml"
+    p.write_text("experiment:\n  name: x\nnonsense:\n  a: 1\n", encoding="utf-8")
+    with pytest.raises(ValidationError):
+        load_config(p)
+
+
+def test_segment_must_have_two_dates(tmp_path):
+    p = tmp_path / "bad.yaml"
+    p.write_text(
+        "experiment:\n  name: x\nsegments:\n  train: ['2010-01-01']\n"
+        "  valid: ['2015-01-01', '2016-12-31']\n"
+        "  test: ['2017-01-01', '2020-09-25']\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValidationError):
+        load_config(p)
+
+
+def test_override_changes_nested_value():
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    out = apply_overrides(cfg, ["model.kwargs.num_boost_round=300"])
+    assert out.model.kwargs["num_boost_round"] == 300
+
+
+def test_override_parses_int_and_bool():
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    out = apply_overrides(cfg, ["strategy.kwargs.n_drop=10", "experiment.seed=7"])
+    assert out.strategy.kwargs["n_drop"] == 10
+    assert out.experiment.seed == 7
+
+
+def test_override_unknown_path_raises():
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    with pytest.raises(ValueError):
+        apply_overrides(cfg, ["model.kwargs.no_such_field=1"])
+
+
+def test_config_to_dict_restores_class_key():
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    d = config_to_dict(cfg)
+    assert d["model"]["class"] == "LGBModel"
+    assert "class_" not in d["model"]
