@@ -10,6 +10,9 @@ import pandas as pd
 from tidequant.config import ExperimentConfig
 from tidequant.strategy import build_strategy_config
 
+# qlib 的 Position 里除了标的，还有这些非标的字段
+_NON_INSTRUMENT_KEYS = {"cash", "now_account_value"}
+
 
 @dataclass
 class BacktestResult:
@@ -98,7 +101,7 @@ def positions_to_frame(raw_positions: Any) -> pd.DataFrame:
     for date, position in items:
         holdings = getattr(position, "position", {}) or {}
         for instrument, value in holdings.items():
-            if instrument == "cash":
+            if instrument in _NON_INSTRUMENT_KEYS:
                 continue
             amount = value.get("amount") if isinstance(value, dict) else value
             rows.append({"datetime": date, "instrument": instrument, "amount": amount})

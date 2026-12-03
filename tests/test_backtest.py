@@ -72,3 +72,18 @@ def test_backtest_time_range_keeps_last_day_when_next_day_exists(tmp_path):
     start, end = backtest_time_range(cfg)
     assert start == "2019-01-01"
     assert end == "2019-06-28"
+
+
+def test_positions_to_frame_drops_non_instrument_entries():
+    from tidequant.backtest import positions_to_frame
+
+    class FakePosition:
+        position = {
+            "cash": 100.0,
+            "now_account_value": 1000.0,
+            "SH600000": {"amount": 5.0},
+        }
+
+    frame = positions_to_frame({pd.Timestamp("2020-01-02"): FakePosition()})
+    assert list(frame["instrument"]) == ["SH600000"]
+    assert frame["amount"].iloc[0] == 5.0
