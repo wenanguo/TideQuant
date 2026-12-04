@@ -549,6 +549,199 @@ def write_compare(root: Path | None = None, run_ids: list[str] | None = None) ->
     return target
 
 
+ROBUST_METRIC_LABELS = {
+    "annualized_return": "年化收益",
+    "information_ratio": "信息比率 IR",
+    "max_drawdown": "最大回撤",
+    "excess_annualized_return": "超额年化",
+    "ic_mean": "IC 均值",
+    "icir": "ICIR",
+}
+
+
+def _robust_window_chart(rows: list[dict]) -> str | None:
+    """按窗口画年化收益柱状图 + IR 折线。"""
+    import io
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+
+    if not rows:
+        return None
+    labels = [f"W{r.get('window_index', i)}" for i, r in enumerate(rows)]
+    annual = [((r.get("portfolio") or {}).get("annualized_return")) for r in rows]
+    ir = [((r.get("portfolio") or {}).get("information_ratio")) for r in rows]
+
+    fig, ax = plt.subplots(figsize=(max(7, len(rows) * 1.1), 4))
+    ax.bar(labels, [v if v is not None else 0 for v in annual], color="#4c8bf5", alpha=0.85, label="Annualized Return")
+    ax.axhline(0.0, color="#888", linewidth=0.8)
+    ax.set_ylabel("Annualized Return")
+    ax.set_xlabel("Window")
+    ax.grid(alpha=0.3, axis="y")
+    ax2 = ax.twinx()
+    ax2.plot(labels, [v if v is not None else 0 for v in ir], color="#f59e0b", marker="o", linewidth=1.4, label="IR")
+    ax2.set_ylabel("Information Ratio")
+    lines = ax.get_lines() + ax.patches + ax2.lines
+    ax.legend(lines, [line.get_label() for line in lines], fontsize=8, loc="upper left")
+    fig.tight_layout()
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=110)
+    plt.close(fig)
+    import base64 as _base64
+
+    return "data:image/png;base64," + _base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _robust_seed_chart(rows: list[dict]) -> str | None:
+    """多 seed 下的指标分布箱线图。"""
+    import io
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+
+    if len({r.get("seed") for r in rows}) < 2:
+        return None
+    annual = [(r.get("portfolio") or {}).get("annualized_return") for r in rows]
+    annual = [v for v in annual if isinstance(v, (int, float))]
+    if not annual:
+        return None
+    fig, ax = plt.subplots(figsize=(6, 3.6))
+    ax.boxplot([annual], labels=["Annualized Return"], showmeans=True)
+    ax.axhline(0.0, color="#888", linewidth=0.8)
+    ax.grid(alpha=0.3, axis="y")
+    fig.tight_layout()
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=110)
+    plt.close(fig)
+    import base64 as _base64
+
+    return "data:image/png;base64," + _base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def render_robust_report(summary: dict) -> str:
+    """渲染稳健性检验报告页。"""
+    stats = summary.get("stats") or {}
+    rows = summary.get("rows") or []
+    windows = summary.get("windows") or []
+
+    metric_keys = [key for key in ROBUST_METRIC_LABELS if key in stats]
+    cards = []
+    for key in metric_keys:
+        item = stats[key]
+        cards.append(
+            _cards(
+                [
+                    (f"{ROBUST_METRIC_LABELS[key]} 均值", item.get("mean")),
+                    (f"{ROBUST_METRIC_LABELS[key]} 标准差", item.get("std")),
+                    (f"{ROBUST_METRIC_LABELS[key]} 最小（最差）", item.get("min")),
+                    (f"{ROBUST_METRIC_LABELS[key]} 中位数", item.get("median")),
+                ]
+            )
+        )
+    win_cards = _cards(
+        [
+            ("年化>0 比例", summary.get("win_rate_annualized")),
+            ("IR>0 比例", summary.get("win_rate_ir")),
+            ("训练次数", summary.get("trainings")),
+            ("窗口数", len(windows)),
+        ]
+    )
+
+    window_rows = []
+    for window in windows:
+        window_rows.append(
+            f"<tr><td>W{window.get('index', '')}</td>"
+            f"<td>{_esc(' ~ '.join(window.get('train', [])))}</td>"
+            f"<td>{_esc(' ~ '.join(window.get('valid', [])))}</td>"
+            f"<td>{_esc(' ~ '.join(window.get('test', [])))}</td></tr>"
+        )
+    window_table = (
+        "<table><thead><tr><th>窗口</th><th>训练区间</th><th>验证区间</th><th>测试区间</th></tr></thead>"
+        f"<tbody>{''.join(window_rows)}</tbody></table>"
+    )
+
+    detail_rows = []
+    for row in rows:
+        cells = [
+            f"<td>W{row.get('window_index', '')}</td>",
+            f"<td>{_esc(row.get('seed', ''))}</td>",
+            f"<td>{_esc(' ~ '.join(row.get('test', [])))}</td>",
+        ]
+        for key in metric_keys:
+            value = (row.get("portfolio") or {}).get(key, (row.get("signal") or {}).get(key))
+            cells.append(f'<td class="num">{_fmt(value)}</td>')
+        detail_rows.append(f"<tr>{''.join(cells)}</tr>")
+    detail_header = "".join(f'<th class="num">{_esc(ROBUST_METRIC_LABELS[key])}</th>' for key in metric_keys)
+    detail_table = (
+        f"<table><thead><tr><th>窗口</th><th>seed</th><th>测试区间</th>{detail_header}</tr></thead>"
+        f"<tbody>{''.join(detail_rows)}</tbody></table>"
+    )
+
+    charts = []
+    window_chart = _robust_window_chart(rows)
+    if window_chart:
+        charts.append(_figure(window_chart, "Annualized Return by Window"))
+    seed_chart = _robust_seed_chart(rows)
+    if seed_chart:
+        charts.append(_figure(seed_chart, "Seed Distribution"))
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_esc(summary.get("experiment", "robust"))} · 稳健性检验</title>
+<style>{STYLE}
+.warning {{ background: #fff3cd; border: 1px solid #f0c36d; color: #7a5b00;
+  padding: 10px 14px; border-radius: 10px; margin-bottom: 18px; }}
+@media (prefers-color-scheme: dark) {{
+  .warning {{ background: #3a2f12; border-color: #6b5518; color: #ffd980; }}
+}}
+</style>
+</head>
+<body>
+<h1>稳健性检验 · {_esc(summary.get("experiment", ""))}</h1>
+<div class="meta">
+  <code>{_esc(summary.get("robust_id", ""))}</code>
+  <br>seeds: {_esc(", ".join(str(s) for s in summary.get("seeds", [])))}
+  · 训练次数 {_esc(summary.get("trainings", 0))}
+  · 窗口数 {len(windows)}
+</div>
+<div class="warning">这是<strong>样本外结果的分布</strong>，参数在检验前已定死。
+<strong>最差情况（最小值）才是你可以拿来预期的数字</strong>，均值会骗人。</div>
+
+<h2>汇总</h2>
+{win_cards}
+{"".join(cards)}
+
+<h2>按窗口的指标</h2>
+{"".join(charts)}
+
+<h2>窗口划分</h2>
+{window_table}
+
+<h2>明细</h2>
+{detail_table}
+
+<p class="note">机器可读结果见同目录 <code>summary.json</code> 与 <code>results.csv</code>。</p>
+</body>
+</html>
+"""
+
+
+def write_robust_report(robust_dir: Path, summary: dict) -> Path:
+    """写出稳健性检验报告页 ``robust.html``。"""
+    robust_dir = Path(robust_dir)
+    robust_dir.mkdir(parents=True, exist_ok=True)
+    target = robust_dir / "robust.html"
+    target.write_text(render_robust_report(summary), encoding="utf-8")
+    return target
+
+
 def _best_value(rows: list[dict], section: str, key: str) -> tuple[float, str] | None:
     """返回该列的最优值与取最优的策略（max / min_abs）。"""
     values = []

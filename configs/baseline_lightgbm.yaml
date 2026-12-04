@@ -57,3 +57,16 @@ sweep:
     strategy.kwargs.n_drop: [5]
   select_by: information_ratio
   segment: valid
+
+robust:
+  # 多窗口 walk-forward 稳健性检验（tq robust）
+  # 各窗口的 test 段互不重叠；每个窗口内部仍是 train -> valid -> test
+  seeds: [42]
+  windows: []
+  walk_forward:
+    start: "2008-01-01"
+    train_years: 5
+    valid_years: 1
+    test_years: 1
+    step_years: 1
+    end: "2020-09-25"

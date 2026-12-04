@@ -26,3 +26,8 @@ def test_report_command_runs(tmp_path, monkeypatch):
     result = runner.invoke(app, ["report"])
     assert result.exit_code == 0
     assert (tmp_path / "runs" / "index.html").exists()
+
+
+def test_robust_command_help_exists():
+    result = runner.invoke(app, ["robust", "--help"])
+    assert result.exit_code == 0
