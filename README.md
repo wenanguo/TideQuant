@@ -119,11 +119,45 @@ runs/<run_id>/
 ```bash
 uv run tq sweep      # 在 valid 段扫策略参数，产出 runs/sweeps/<id>/sweep.html
 uv run tq compare    # 横向对比所有 run，产出 runs/compare.html
+uv run tq robust     # 多窗口 + 多 seed 的样本外稳健性检验，产出 runs/robust/<id>/robust.html
 ```
 
 - `sweep` **训练一次、扫描多次**（组合参数回测只要几秒，不必重训），结果按 `sweep.select_by` 排序，最优组合标 🏆。
   想连 test 段一起扫必须显式加 `--include-test`，页面会挂黄色警告条。
 - `compare` 在**各 run 的共同日期区间**上重算指标与曲线保证可比，并列出**配置差异项**（只列取值不同的）。
+
+### 稳健性检验（把「一次运气」变成「分布」）
+
+```yaml
+# configs/baseline_lightgbm.yaml
+robust:
+  seeds: [42]
+  windows: []
+  walk_forward:
+    start: "2008-01-01"
+    train_years: 5
+    valid_years: 1
+    test_years: 1
+    step_years: 1
+    end: "2020-09-25"
+```
+
+```bash
+uv run tq robust                   # 按 walk-forward 规则逐窗口训练并评估
+uv run tq robust --seeds 42,7,2024 # 叠加多个 seed（训练次数 = 窗口数 × seed 数）
+```
+
+执行前会打印窗口划分、训练次数与**预计耗时**（每次训练约 3 分钟）。
+产物在 `runs/robust/<id>/`：`robust.html`（汇总 + 按窗口柱状图 + 明细）、`summary.json`、`results.csv`。
+
+**三条纪律**：
+
+- 各窗口的 **test 段互不重叠**（同一段行情不会被重复计入）
+- 每个窗口内部仍是 train → valid → test 三段，valid 只用于 early stopping
+- **跨窗口不做任何参数选择** —— 参数在检验前就定死了
+
+结果要这样读：**均值会骗人，最差情况（最小值）才是你能拿来预期的数字**。页面同时给出
+mean / std / min / max / median 与胜率（年化>0、IR>0 的比例）。
 
 ### 第 6 步：历史运行
 
@@ -155,7 +189,7 @@ cfg = load_config("configs/baseline_lightgbm.yaml")
 cfg.experiment.tag = "mytry"
 res = run_experiment(cfg)
 print(res.summary["portfolio"], res.summary["signal"])
-print(res.run_dir)          # 产物目录
+print(res.run_dir)  # 产物目录
 ```
 
 单步拆开调：`build_handler` → `build_dataset` → `build_model` → `model.fit` → `model.predict` → `run_backtest` → `portfolio_metrics` / `signal_metrics` → `write_run_artifacts`。
@@ -197,6 +231,7 @@ src/tidequant/
   report.py         summary.json / CSV / PNG 落盘
   html_report.py    HTML 报告（详情页 / 索引页 / 扫描页 / 对比页），零新增依赖
   sweep.py          策略参数扫描（训练一次，扫描多组组合）
+  robustness.py     稳健性检验（walk-forward 窗口生成、逐窗口训练、汇总统计）
   compare.py        多 run 对比（共同区间对齐、指标重算、参数差异）
   runs.py           run_id、run 目录、运行索引
   pipeline.py       端到端编排
@@ -236,7 +271,8 @@ uv run ruff format --check .
 - 只做**日频 A 股离线研究**，不含实盘 / 模拟盘 / 下单
 - 模型限定 `LGBModel`（LightGBM）与 `LinearModel`（不装 torch）
 - `handler.custom_features`（自定义特征）未实现，传入非空会明确报错
-- 未实现：模型超参扫描（每组需重训）、多 seed / 多窗口稳健性检验、分层回测与 IC 衰减分析、实盘接口
+- 未实现：模型超参扫描（每组需重训）、分层回测与 IC 衰减分析、实盘接口
+- 稳健性检验目前只覆盖「时间维度」与「训练随机性」两个维度，尚未做参数敏感性交叉检验
 
 ---
 
@@ -249,3 +285,4 @@ uv run ruff format --check .
 | MVP 框架（数据→回测→归档） | `2026-12-03-tidequant-mvp-design.md` | `2026-12-03-tidequant-mvp.md` |
 | HTML 报告（详情页 / 索引页） | `2026-12-03-html-report-design.md` | `2026-12-03-html-report.md` |
 | 对比台与参数扫描 | `2026-12-03-compare-and-sweep-design.md` | `2026-12-03-compare-and-sweep.md` |
+| 稳健性检验（多窗口/多 seed） | `2026-12-03-robustness-design.md` | `2026-12-03-robustness.md` |
