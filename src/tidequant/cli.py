@@ -137,7 +137,7 @@ def robust_command(
             f" | test {window['test'][0]}~{window['test'][1]}"
         )
 
-    result = run_robustness(cfg)
+    result = run_robustness(cfg, config_path=Path(config))
     typer.echo(f"robust_id: {result.robust_id}")
     typer.echo(f"产物目录: {result.robust_dir}")
     stats = result.summary.get("stats") or {}

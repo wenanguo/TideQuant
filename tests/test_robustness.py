@@ -95,3 +95,28 @@ def test_aggregate_metrics_empty_rows():
 
     stats = aggregate_metrics([])
     assert "annualized_return" not in stats
+
+
+def test_seed_variation_separates_window_and_seed_effects():
+    from tidequant.robustness import seed_variation
+
+    rows = [
+        {"window_index": 0, "portfolio": {"annualized_return": 0.10}},
+        {"window_index": 0, "portfolio": {"annualized_return": 0.12}},
+        {"window_index": 1, "portfolio": {"annualized_return": -0.05}},
+        {"window_index": 1, "portfolio": {"annualized_return": -0.07}},
+    ]
+    stats = seed_variation(rows, "annualized_return")
+    # 窗口内换种子引起的波动：每窗口 2 个 seed，std(ddof=1) = 0.02/√2
+    assert stats["seed_std_mean"] == pytest.approx(0.02 / 2**0.5, rel=1e-6)
+    # 窗口之间的差异远大于种子差异
+    assert stats["window_std"] > stats["seed_std_mean"]
+    assert stats["windows"] == 2
+    assert stats["seeds_per_window"] == 2
+
+
+def test_worker_module_exists():
+    import importlib
+
+    module = importlib.import_module("tidequant._worker")
+    assert callable(module.main)

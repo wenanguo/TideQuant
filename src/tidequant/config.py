@@ -27,6 +27,9 @@ class DataConfig(_Base):
     region: str = "cn"
     universe: str = "csi300"
     cache_dir: str = ".tidequant/cache"
+    # qlib 计算特征时的并行进程数；None = 用 qlib 默认（CPU 核数）。
+    # 内存紧张时调小（例如 4）可显著降低峰值内存。
+    kernels: int | None = None
 
 
 class HandlerConfig(_Base):
