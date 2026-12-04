@@ -133,11 +133,12 @@ def sweep_command(
         Path("configs/baseline_lightgbm.yaml"), exists=True, readable=True, help="实验配置文件 (YAML)"
     ),
     include_test: bool = typer.Option(False, "--include-test", help="额外在 test 段扫描（结果不可作为样本外结论）"),
+    override: list[str] | None = typer.Option(None, "--override", help="覆盖配置项，如 strategy.kwargs.topk=100"),
 ) -> None:
     """扫描策略参数（默认只在 valid 段，避免把 test 变成调参集）。"""
     from tidequant.sweep import run_sweep
 
-    cfg = load_config(config)
+    cfg = load_config(config, list(override or []))
     result = run_sweep(cfg, include_test=include_test)
     typer.echo(f"sweep_id: {result.sweep_id}")
     typer.echo(f"扫描区间: {cfg.sweep.segment}" + ("（含 test 段，仅供参考）" if include_test else ""))
