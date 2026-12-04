@@ -78,6 +78,25 @@ class SweepConfig(_Base):
     segment: str = "valid"
 
 
+class WalkForwardConfig(_Base):
+    """walk-forward 窗口生成规则。"""
+
+    start: str
+    train_years: int = 5
+    valid_years: int = 1
+    test_years: int = 1
+    step_years: int = 1
+    end: str | None = None
+
+
+class RobustConfig(_Base):
+    """稳健性检验配置。"""
+
+    seeds: list[int] = Field(default_factory=list)
+    windows: list[dict[str, list[str]]] = Field(default_factory=list)
+    walk_forward: WalkForwardConfig | None = None
+
+
 class ExperimentConfig(_Base):
     experiment: ExperimentMeta
     data: DataConfig = Field(default_factory=DataConfig)
@@ -87,6 +106,7 @@ class ExperimentConfig(_Base):
     strategy: StrategyConfig = Field(default_factory=StrategyConfig)
     backtest: BacktestConfig = Field(default_factory=BacktestConfig)
     sweep: SweepConfig = Field(default_factory=SweepConfig)
+    robust: RobustConfig = Field(default_factory=RobustConfig)
 
 
 def _parse_value(raw: str) -> Any:

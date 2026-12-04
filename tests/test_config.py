@@ -82,3 +82,12 @@ def test_sweep_config_defaults_and_parsing(tmp_path):
     )
     cfg2 = load_config(p)
     assert cfg2.sweep.params == {"strategy.kwargs.topk": [20, 50]}
+
+
+def test_robust_config_defaults(tmp_path):
+    p = tmp_path / "p.yaml"
+    p.write_text("experiment:\n  name: x\n", encoding="utf-8")
+    cfg = load_config(p)
+    assert cfg.robust.seeds == []
+    assert cfg.robust.windows == []
+    assert cfg.robust.walk_forward is None
