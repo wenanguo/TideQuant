@@ -616,7 +616,11 @@ def _robust_seed_chart(rows: list[dict]) -> str | None:
     labels = [f"W{key}" for key in sorted(per_window)]
     data = [per_window[key] for key in sorted(per_window)]
     fig, ax = plt.subplots(figsize=(max(6, len(labels) * 1.2), 4))
-    ax.boxplot(data, labels=labels, showmeans=True)
+    # 不给 boxplot 传 labels/tick_labels：不同 matplotlib 版本参数名不同，
+    # 直接设 xtick 更稳。
+    ax.boxplot(data, showmeans=True)
+    ax.set_xticks(range(1, len(labels) + 1))
+    ax.set_xticklabels(labels)
     ax.axhline(0.0, color="#888", linewidth=0.8)
     ax.set_title("Annualized Return by Window (spread = seed effect)")
     ax.set_ylabel("Annualized Return")

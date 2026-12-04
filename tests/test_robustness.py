@@ -113,3 +113,10 @@ def test_seed_variation_separates_window_and_seed_effects():
     assert stats["window_std"] > stats["seed_std_mean"]
     assert stats["windows"] == 2
     assert stats["seeds_per_window"] == 2
+
+
+def test_worker_module_exists():
+    import importlib
+
+    module = importlib.import_module("tidequant._worker")
+    assert callable(module.main)

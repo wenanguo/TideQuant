@@ -8,6 +8,8 @@ data:
   region: cn
   universe: csi300
   cache_dir: .tidequant/cache
+  # qlib 计算特征的并行进程数；内存紧张时调小可降低峰值内存（None = 用 CPU 核数）
+  kernels: 4
 
 handler:
   name: alpha158

@@ -48,8 +48,13 @@ def ensure_dirs(root: Path | None = None) -> dict[str, Path]:
     return {"root": root_path, "tidequant": tidequant_dir, "cache": cache_dir}
 
 
-def init_qlib(provider_uri: Path, cache_dir: Path, region: str = "cn") -> None:
-    """初始化 qlib 全局环境（幂等）。"""
+def init_qlib(provider_uri: Path, cache_dir: Path, region: str = "cn", kernels: int | None = None) -> None:
+    """初始化 qlib 全局环境（幂等）。
+
+    ``kernels`` 限制 qlib 计算特征时的并行进程数。qlib 的 joblib 后端会把每个
+    worker 算出的整个 DataFrame 序列化回父进程，进程数越多峰值内存越高 ——
+    在内存紧张的机器上把它调小可以避免 OOM。
+    """
     global _INITIALIZED
     if _INITIALIZED:
         return
@@ -60,10 +65,14 @@ def init_qlib(provider_uri: Path, cache_dir: Path, region: str = "cn") -> None:
     Path(cache_dir).mkdir(parents=True, exist_ok=True)
     # 客户端模式：expression_cache/dataset_cache 是服务端（需 Redis）的配置，
     # 这里只指定 local_cache_path，让特征/数据集缓存落在项目内的缓存目录。
+    extra: dict[str, Any] = {}
+    if kernels:
+        extra["kernels"] = int(kernels)
     qlib.init(
         provider_uri=str(provider_uri),
         region=region_const,
         local_cache_path=str(Path(cache_dir)),
+        **extra,
     )
     _INITIALIZED = True
 

@@ -166,3 +166,35 @@ def test_render_robust_report_contains_warning_and_windows():
     assert "最差" in html or "worst" in html.lower()  # 必须提示最差情况
     assert "2014-01-01" in html  # 各窗口区间
     assert "0.5" in html
+
+
+def test_render_robust_report_with_multiple_seeds_renders_boxplot():
+    """多 seed 时会画按窗口分组的箱线图 —— 参数名在各 matplotlib 版本间不同，需回归。"""
+    from tidequant.html_report import render_robust_report
+
+    summary = {
+        "robust_id": "r2",
+        "experiment": "exp",
+        "seeds": [42, 7],
+        "trainings": 4,
+        "windows": [
+            {"index": 0, "train": ["2008-01-01", "2012-12-31"], "valid": [], "test": ["2014-01-01", "2014-12-31"]},
+            {"index": 1, "train": ["2009-01-01", "2013-12-31"], "valid": [], "test": ["2015-01-01", "2015-12-31"]},
+        ],
+        "rows": [
+            {"window_index": 0, "seed": 42, "portfolio": {"annualized_return": 0.10}, "signal": {}},
+            {"window_index": 0, "seed": 7, "portfolio": {"annualized_return": 0.14}, "signal": {}},
+            {"window_index": 1, "seed": 42, "portfolio": {"annualized_return": -0.03}, "signal": {}},
+            {"window_index": 1, "seed": 7, "portfolio": {"annualized_return": -0.01}, "signal": {}},
+        ],
+        "stats": {"annualized_return": {"mean": 0.05, "std": 0.08, "min": -0.03, "max": 0.14, "median": 0.05}},
+        "win_rate_annualized": 0.5,
+        "win_rate_ir": 0.5,
+        "variation": {
+            "annualized_return": {"seed_std_mean": 0.028, "window_std": 0.09, "seeds_per_window": 2, "windows": 2}
+        },
+    }
+    html = render_robust_report(summary)
+    assert "data:image/png;base64," in html  # 箱线图已渲染
+    assert "波动来源分解" in html
+    assert "种子效应" in html

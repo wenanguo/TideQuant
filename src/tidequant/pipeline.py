@@ -31,7 +31,7 @@ def _prepare_runtime(cfg: ExperimentConfig, root: Path | None = None) -> tuple[P
     """校验数据位置并初始化 qlib 运行环境。"""
     provider_uri = resolve_provider_uri(cfg.data)
     dirs = ensure_dirs(run_root(root).parent)
-    init_qlib(provider_uri, dirs["cache"], cfg.data.region)
+    init_qlib(provider_uri, dirs["cache"], cfg.data.region, cfg.data.kernels)
     return provider_uri, dirs
 
 

@@ -7,6 +7,7 @@ test 只用于评估）；各窗口的 test 段互不重叠；跨窗口不做任
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -138,7 +139,43 @@ class RobustResult:
     robust_dir: Path
 
 
-def run_robustness(cfg: ExperimentConfig, root: Path | None = None) -> RobustResult:
+def _evaluate_window_in_subprocess(cfg: ExperimentConfig, config_path: Path, seeds: list[int]) -> list[dict]:
+    """在独立子进程里评估一个窗口的多个 seed，避免长循环把内存压垮。
+
+    同一窗口内多个 seed 共用同一份特征与数据集（特征计算是最贵的一步），
+    窗口跑完整个子进程退出，内存立刻归还系统。
+    """
+    import subprocess
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "tidequant._worker",
+        "--config",
+        str(config_path),
+        "--train",
+        *cfg.segments.train,
+        "--valid",
+        *cfg.segments.valid,
+        "--test",
+        *cfg.segments.test,
+        "--seeds",
+        ",".join(str(seed) for seed in seeds),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    marker = "__TQ_RESULT__"
+    for line in (proc.stdout or "").splitlines():
+        if line.startswith(marker):
+            return json.loads(line[len(marker) :])
+    tail = (proc.stderr or proc.stdout or "")[-800:]
+    raise RuntimeError(f"子进程评估失败 (exit={proc.returncode}): {tail}")
+
+
+def run_robustness(
+    cfg: ExperimentConfig,
+    root: Path | None = None,
+    config_path: Path | None = None,
+) -> RobustResult:
     """按窗口 × seed 逐次训练评估，产出样本外稳健性统计。"""
     from datetime import datetime
 
@@ -155,22 +192,37 @@ def run_robustness(cfg: ExperimentConfig, root: Path | None = None) -> RobustRes
 
     rows: list[dict] = []
     for index, window in enumerate(windows):
-        for seed in seeds:
-            variant = cfg.model_copy(deep=True)
-            variant.segments.train = list(window["train"])
-            variant.segments.valid = list(window["valid"])
-            variant.segments.test = list(window["test"])
-            variant.experiment.seed = seed
-            metrics = train_and_evaluate(variant)
+        variant = cfg.model_copy(deep=True)
+        variant.segments.train = list(window["train"])
+        variant.segments.valid = list(window["valid"])
+        variant.segments.test = list(window["test"])
+
+        if config_path is not None:
+            window_metrics = _evaluate_window_in_subprocess(variant, config_path, seeds)
+        else:
+            window_metrics = []
+            for seed in seeds:
+                single = variant.model_copy(deep=True)
+                single.experiment.seed = seed
+                metrics = train_and_evaluate(single)
+                window_metrics.append({"seed": seed, **metrics})
+
+        done = len(rows) + len(window_metrics)
+        print(
+            f"[robust] 窗口 W{index} 完成（{done}/{len(windows) * len(seeds)} 次训练，"
+            f"用时 {__import__('time').strftime('%H:%M:%S', __import__('time').gmtime())}）",
+            flush=True,
+        )
+        for metrics in window_metrics:
             rows.append(
                 {
                     "window_index": index,
                     "train": list(window["train"]),
                     "valid": list(window["valid"]),
                     "test": list(window["test"]),
-                    "seed": seed,
-                    "portfolio": metrics["portfolio"],
-                    "signal": metrics["signal"],
+                    "seed": metrics.get("seed"),
+                    "portfolio": metrics.get("portfolio", {}),
+                    "signal": metrics.get("signal", {}),
                 }
             )
 
