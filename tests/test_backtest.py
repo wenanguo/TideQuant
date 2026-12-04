@@ -24,7 +24,7 @@ def test_strategy_config_contains_signal():
     pred = _fake_pred([pd.Timestamp("2020-01-02")], ["SH600000", "SH600004"])
     out = build_strategy_config(cfg, pred)
     assert out["class"] == "TopkDropoutStrategy"
-    assert out["kwargs"]["topk"] == 50
+    assert out["kwargs"]["topk"] == cfg.strategy.kwargs["topk"]
     assert out["kwargs"]["signal"] is pred
 
 

@@ -35,7 +35,9 @@ strategy:
   class: TopkDropoutStrategy
   module_path: qlib.contrib.strategy
   kwargs:
-    topk: 50
+    # topk=20 由 valid 段扫参选出（见 docs/superpowers/specs/2026-12-03-compare-and-sweep-design.md）：
+    # valid 段上 topk=20 的 IR 0.84 明显优于 topk=50 的 0.52。test 段未参与该选择。
+    topk: 20
     n_drop: 5
     hold_thresh: 1
 
