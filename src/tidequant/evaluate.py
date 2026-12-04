@@ -55,6 +55,25 @@ def ic_series(pred: pd.Series, label: pd.Series) -> pd.Series:
     return result
 
 
+def ic_by_horizon(pred: pd.Series, forward_returns: dict[int, pd.Series]) -> dict[int, dict[str, Any]]:
+    """IC 衰减：同一份预测对不同持有期的前视收益分别算 IC。
+
+    持有期 h 的前视收益 = close[t+1+h] / close[t+1] - 1（以 t 日收盘后的信号、
+    t+1 日收盘建仓）。h=1 就是日常用的“次日收益”。
+    """
+    out: dict[int, dict[str, Any]] = {}
+    for horizon, forward in forward_returns.items():
+        metrics = signal_metrics(pred, forward)
+        out[int(horizon)] = {
+            "ic_mean": metrics["ic_mean"],
+            "ic_std": metrics["ic_std"],
+            "icir": metrics["icir"],
+            "n_days": metrics["n_days"],
+            "n_valid_days": metrics.get("n_valid_days", metrics["n_days"]),
+        }
+    return out
+
+
 def signal_metrics(pred: pd.Series, label: pd.Series) -> dict[str, Any]:
     """信号层指标：IC 均值/标准差/ICIR 与天数。
 

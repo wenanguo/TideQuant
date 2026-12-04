@@ -8,14 +8,17 @@ from typing import Any
 
 from tidequant.backtest import run_backtest
 from tidequant.config import ExperimentConfig
-from tidequant.dataset import build_dataset, build_handler, fetch_label
-from tidequant.evaluate import ic_series, portfolio_metrics, signal_metrics
+from tidequant.dataset import build_dataset, build_handler, fetch_forward_returns, fetch_label
+from tidequant.evaluate import ic_by_horizon, ic_series, portfolio_metrics, signal_metrics
 from tidequant.model import build_model
 from tidequant.report import build_summary, write_run_artifacts
 from tidequant.runs import append_index, new_run_id, run_dir, run_root
 from tidequant.runtime import ensure_dirs, experiment_recorder, init_qlib, resolve_provider_uri, sqlite_uri
 
 STAGES = ["init", "dataset", "train", "predict", "evaluate", "backtest", "report"]
+
+# IC 衰减分析的持有期（交易日）
+IC_DECAY_HORIZONS = [1, 3, 5, 10, 20]
 
 
 @dataclass
@@ -25,6 +28,19 @@ class RunResult:
     run_id: str
     run_dir: Path
     summary: dict[str, Any]
+
+
+def implied_holding_days(cfg: ExperimentConfig) -> float | None:
+    """配置隐含的平均持有期（交易日）= topk / n_drop。
+
+    每天换掉 n_drop 只、共持有 topk 只 → 组合的平均持有期约 topk/n_drop 天。
+    把它和 IC 衰减曲线放在一起看，就能判断「换手节奏是否匹配信号的有效期」。
+    """
+    topk = cfg.strategy.kwargs.get("topk")
+    n_drop = cfg.strategy.kwargs.get("n_drop")
+    if isinstance(topk, (int, float)) and isinstance(n_drop, (int, float)) and n_drop:
+        return float(topk) / float(n_drop)
+    return None
 
 
 def _prepare_runtime(cfg: ExperimentConfig, root: Path | None = None) -> tuple[Path, dict[str, Path]]:
@@ -62,8 +78,8 @@ def train_and_evaluate(cfg: ExperimentConfig) -> dict[str, Any]:
     稳健性检验批量调用（每次窗口/种子都要重新训练）。
     """
     from tidequant.backtest import run_backtest
-    from tidequant.dataset import build_dataset, build_handler, fetch_label
-    from tidequant.evaluate import portfolio_metrics, signal_metrics
+    from tidequant.dataset import build_dataset, build_handler, fetch_forward_returns, fetch_label
+    from tidequant.evaluate import ic_by_horizon, portfolio_metrics, signal_metrics
     from tidequant.model import build_model
 
     _prepare_runtime(cfg, None)
@@ -77,7 +93,9 @@ def train_and_evaluate(cfg: ExperimentConfig) -> dict[str, Any]:
         result = run_backtest(cfg, pred, segment="test")
         portfolio = portfolio_metrics(result.report_normal)
         signal = signal_metrics(pred, label)
-    return {"portfolio": portfolio, "signal": signal}
+        forward = fetch_forward_returns(cfg, IC_DECAY_HORIZONS, "test")
+        decay = ic_by_horizon(pred, forward)
+    return {"portfolio": portfolio, "signal": signal, "ic_decay": decay}
 
 
 def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult:
@@ -100,8 +118,16 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
 
         backtest_result = run_backtest(cfg, pred)
         portfolio = portfolio_metrics(backtest_result.report_normal)
+        forward = fetch_forward_returns(cfg, IC_DECAY_HORIZONS, "test")
+        decay = ic_by_horizon(pred, forward)
 
-    summary = build_summary(cfg, run_id, portfolio, signal)
+    summary = build_summary(
+        cfg,
+        run_id,
+        portfolio,
+        signal,
+        extra={"ic_decay": decay, "implied_holding_days": implied_holding_days(cfg)},
+    )
     write_run_artifacts(
         target_dir,
         summary,
