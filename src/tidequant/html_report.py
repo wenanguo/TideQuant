@@ -112,6 +112,66 @@ def _cards(items: list[tuple[str, Any]]) -> str:
     return f'<div class="cards">{cells}</div>'
 
 
+def _ic_decay_chart(decay: dict) -> str | None:
+    """IC 衰减曲线：横轴持有天数，纵轴 IC 均值。"""
+    import io
+
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from matplotlib import pyplot as plt
+
+    points = sorted((int(k), v) for k, v in (decay or {}).items())
+    if not points:
+        return None
+    horizons = [p[0] for p in points]
+    means = [p[1].get("ic_mean") for p in points]
+    valid = [(h, m) for h, m in zip(horizons, means, strict=True) if isinstance(m, (int, float))]
+    if not valid:
+        return None
+    fig, ax = plt.subplots(figsize=(6.5, 3.8))
+    ax.plot([h for h, _ in valid], [m for _, m in valid], marker="o", linewidth=1.6, color="#4c8bf5")
+    ax.axhline(0.0, color="#888", linewidth=0.8)
+    ax.set_title("IC Decay by Holding Period")
+    ax.set_xlabel("Holding Period (trading days)")
+    ax.set_ylabel("IC")
+    ax.grid(alpha=0.3)
+    fig.tight_layout()
+    buffer = io.BytesIO()
+    fig.savefig(buffer, format="png", dpi=110)
+    plt.close(fig)
+    import base64 as _base64
+
+    return "data:image/png;base64," + _base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def _holding_note(summary: dict) -> str:
+    """一句话说明当前配置隐含的平均持有期。"""
+    days = summary.get("implied_holding_days")
+    if not days:
+        return ""
+    return f"当前配置隐含的平均持有期约 {days:.1f} 个交易日（topk/n_drop）"
+
+
+def _ic_decay_table(decay: dict) -> str:
+    points = sorted((int(k), v) for k, v in (decay or {}).items())
+    if not points:
+        return "<p class='note'>没有 IC 衰减数据</p>"
+    rows = []
+    for horizon, item in points:
+        rows.append(
+            f"<tr><td>{horizon}</td>"
+            f"<td class='num'>{_fmt(item.get('ic_mean'))}</td>"
+            f"<td class='num'>{_fmt(item.get('icir'))}</td>"
+            f"<td class='num'>{_fmt(item.get('n_valid_days'))}</td></tr>"
+        )
+    return (
+        "<table><thead><tr><th>持有期（交易日）</th><th class='num'>IC 均值</th>"
+        "<th class='num'>ICIR</th><th class='num'>有效天数</th></tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody></table>"
+    )
+
+
 def _figure(data_uri: str | None, caption: str) -> str:
     if not data_uri:
         return f'<p class="note">{_esc(caption)}：图表不可用（文件缺失）</p>'
@@ -248,6 +308,13 @@ def render_run_report(run_dir: Path) -> str:
 
 <h2>信息系数</h2>
 {_figure(embed_png(run_dir / "ic.png"), "Information Coefficient")}
+
+<h2>IC 衰减</h2>
+<p class="note">同一份预测对不同持有期的前视收益的 IC —— 用它判断「信号该拿多久」，
+也就能反推换手率该不该调。
+{_holding_note(summary)}</p>
+{_figure(_ic_decay_chart(summary.get("ic_decay", {})), "IC Decay")}
+{_ic_decay_table(summary.get("ic_decay", {}))}
 
 <details>
 <summary>配置明细</summary>

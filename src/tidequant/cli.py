@@ -201,6 +201,45 @@ def robust_command(
     typer.echo(f"  年化>0 比例: {result.summary.get('win_rate_annualized')}")
 
 
+@app.command(name="decay")
+def decay_command(
+    config: Path = typer.Argument(
+        Path("configs/baseline_lightgbm.yaml"), exists=True, readable=True, help="实验配置文件 (YAML)"
+    ),
+    horizons: str | None = typer.Option(None, "--horizons", help="持有期列表，逗号分隔（默认 1,3,5,10,20）"),
+    override: list[str] | None = typer.Option(None, "--override", help="覆盖配置项"),
+) -> None:
+    """IC 衰减分析：信号在不同持有期上还剩多少预测力（不用跑回测）。"""
+    from tidequant.dataset import build_dataset, build_handler, fetch_forward_returns
+    from tidequant.evaluate import ic_by_horizon
+    from tidequant.model import build_model
+    from tidequant.pipeline import IC_DECAY_HORIZONS, _prepare_runtime
+    from tidequant.runtime import experiment_recorder, sqlite_uri
+
+    cfg = load_config(config, list(override or []))
+    horizon_list = (
+        [int(item.strip()) for item in horizons.split(",") if item.strip()] if horizons else list(IC_DECAY_HORIZONS)
+    )
+
+    _prepare_runtime(cfg, None)
+    with experiment_recorder(cfg.experiment.name, sqlite_uri(Path.cwd() / ".tidequant" / "mlflow.db")):
+        handler = build_handler(cfg)
+        dataset = build_dataset(cfg, handler)
+        model = build_model(cfg)
+        model.fit(dataset)
+        pred = model.predict(dataset, segment="test")
+        forward = fetch_forward_returns(cfg, horizon_list, "test")
+        decay = ic_by_horizon(pred, forward)
+
+    typer.echo(f"{'持有期':>8}{'IC 均值':>12}{'ICIR':>10}{'有效天数':>10}")
+    for horizon in sorted(decay):
+        item = decay[horizon]
+        typer.echo(
+            f"{horizon:>8}{item['ic_mean'] if item['ic_mean'] is not None else float('nan'):>12.4f}"
+            f"{item['icir'] if item['icir'] is not None else float('nan'):>10.3f}{item['n_valid_days']:>10}"
+        )
+
+
 @app.command(name="list")
 def list_runs_command() -> None:
     """列出历史运行。"""

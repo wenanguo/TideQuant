@@ -57,6 +57,38 @@ def fetch_label(cfg: ExperimentConfig, segment: str = "test") -> Any:
     return df[df.columns[0]]
 
 
+def forward_return_expression(horizon: int) -> str:
+    """持有 h 天的前视收益表达式（信号在 t 日收盘后，t+1 日收盘建仓）。
+
+    h=1 → Ref($close,-2)/Ref($close,-1)-1，与日常的“次日收益”一致。
+    """
+    if horizon < 1:
+        raise ValueError(f"持有期必须 >= 1，收到 {horizon}")
+    return f"Ref($close, -{1 + horizon})/Ref($close, -1) - 1"
+
+
+def fetch_forward_returns(
+    cfg: ExperimentConfig,
+    horizons: list[int],
+    segment: str = "test",
+) -> dict[int, Any]:
+    """取各持有期的前视收益序列。"""
+    from qlib.data import D
+
+    start, end = _segment_range(cfg, segment)
+    out: dict[int, Any] = {}
+    for horizon in horizons:
+        df = D.features(
+            D.instruments(cfg.data.universe),
+            [forward_return_expression(horizon)],
+            start_time=start,
+            end_time=end,
+            freq="day",
+        )
+        out[int(horizon)] = df[df.columns[0]]
+    return out
+
+
 def _segment_range(cfg: ExperimentConfig, segment: str) -> tuple[str, str]:
     """取某个区间（train/valid/test）的起止日期。"""
     if not hasattr(cfg.segments, segment):

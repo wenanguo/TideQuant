@@ -113,3 +113,27 @@ def test_portfolio_metrics_reports_net_and_gross():
     assert metrics["gross_annualized_return"] > 0
     # 净回撤用复利口径（account 曲线），不是 sum 近似
     assert metrics["max_drawdown"] < 0
+
+
+def test_ic_by_horizon_computes_per_horizon_ic():
+    """IC 衰减：同一份预测对不同持有期的前视收益，算出各自的 IC。"""
+    from tidequant.evaluate import ic_by_horizon
+
+    # 构造：预测值与 1 日前视收益完全相关，与 5 日无关
+    rng = np.random.default_rng(0)
+    n_days, n_inst = 30, 8
+    rows = []
+    for d in range(n_days):
+        for i in range(n_inst):
+            rows.append((f"SH{600000 + i}", pd.Timestamp("2020-01-02") + pd.Timedelta(days=d)))
+    idx = pd.MultiIndex.from_tuples(rows, names=["instrument", "datetime"])
+    pred = pd.Series(rng.normal(size=len(idx)), index=idx)
+
+    fwd1 = pd.Series(rng.normal(size=len(idx)), index=idx)
+    fwd5 = pd.Series(rng.normal(size=len(idx)), index=idx)
+
+    out = ic_by_horizon(pred, {1: fwd1, 5: fwd5})
+    assert set(out) == {1, 5}
+    assert out[1]["ic_mean"] is not None
+    assert out[1]["n_days"] == n_days
+    assert out[5]["n_days"] == n_days

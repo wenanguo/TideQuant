@@ -223,6 +223,33 @@ topk=20 在样本外的**最差情况与胜率都明显更好**（虽然换手�
 
 复现：`uv run tq sweep configs/cost_sensitivity.yaml`
 
+### IC 衰减：信号该拿多久
+
+```bash
+uv run tq decay                      # 只训练一次，算各持有期的 IC（不跑回测）
+uv run tq decay --horizons 1,2,3,5,10
+```
+
+每次 `tq run` 的 `summary.json` 也会带上 `ic_decay`，报告页有衰减曲线。
+
+当前基线（test 段 2017–2020，topk=20/n_drop=5）：
+
+| 持有期（交易日） | 1 | **3** | 5 | 10 | 20 |
+|---|---|---|---|---|---|
+| IC 均值 | 0.0478 | **0.0547** | 0.0500 | 0.0339 | 0.0293 |
+| ICIR | 0.332 | **0.396** | 0.366 | 0.275 | 0.251 |
+
+**信号在 3 日持有期达到峰值，比 1 日还高 14%**；10 日后衰减到 -38%。
+
+配置隐含的平均持有期 = `topk / n_drop`，基线是 **4.0 个交易日** —— 恰好落在 IC 峰值附近。
+这解释了前面那个矛盾：
+
+- `topk=20 / n_drop=5` → 隐含持有 4 天 ✓ 与信号有效期匹配 → 样本外净口径最好
+- `topk=100 / n_drop=10` → 隐含持有 **10 天** ✗ 超出信号有效期（10 日 IC 只剩 0.034）→ 样本外更差
+
+**结论：换手节奏应该匹配信号的衰减周期，而不是越快越好。**
+同时低换手配置确实更抗成本 —— 但它是用「少赚 alpha」换来「少付成本」，净账在样本外是亏的。
+
 ### 一个必须记录的矛盾：换手率的两个维度结论相反
 
 在 valid 段上扫 `topk × n_drop`（16 组，净口径）得到的最优是 **topk=100 / n_drop=10**
@@ -270,6 +297,7 @@ uv run tq report          # 给历史 run 补生成 HTML 报告 + 重建索引�
 | `tq report` | 补生成 HTML 报告 + 重建索引 | `--all`（强制全量重建）<br>`--recompute`（按当前指标口径重算，不用重跑训练） |
 | `tq sweep [config]` | 策略参数扫描（默认 valid 段） | `--include-test` |
 | `tq robust [config]` | 多窗口 + 多 seed 样本外稳健性检验 | `--seeds` `--override` |
+| `tq decay [config]` | IC 衰减分析（信号该拿多久） | `--horizons` `--override` |
 | `tq compare` | 多 run 横向对比 | `--runs id1,id2` |
 | `tq list` | 列出历史运行 | — |
 
@@ -325,6 +353,7 @@ src/tidequant/
   report.py         summary.json / CSV / PNG 落盘
   html_report.py    HTML 报告（详情页 / 索引页 / 扫描页 / 对比页），零新增依赖
   sweep.py          策略参数扫描（训练一次，扫描多组组合）
+  pipeline.py       端到端编排（含 IC 衰减、隐含持有期）
   robustness.py     稳健性检验（walk-forward 窗口生成、逐窗口训练、汇总统计）
   compare.py        多 run 对比（共同区间对齐、指标重算、参数差异）
   runs.py           run_id、run 目录、运行索引
