@@ -63,3 +63,23 @@ def test_equity_frame_normalizes_account_and_compounds_benchmark():
     assert frame["benchmark"].iloc[0] == 1.0
     assert abs(frame["benchmark"].iloc[1] - 1.01) < 1e-9
     assert abs(frame["benchmark"].iloc[2] - 1.0201) < 1e-9
+
+
+def test_recompute_summary_uses_account_curve():
+
+    from tidequant.report import recompute_summary
+
+    idx = pd.to_datetime(["2020-01-02", "2020-01-03", "2020-01-06"])
+    frame = pd.DataFrame(
+        {
+            "account": [1e9, 1.1e9, 1.22e9],
+            "return": [0.0, 0.1, 0.1],
+            "bench": [0.0, 0.0, 0.0],
+            "turnover": [0.1, 0.1, 0.1],
+        },
+        index=idx,
+    )
+    summary = {"run_id": "r", "portfolio": {"annualized_return": 999.0}}
+    updated = recompute_summary(summary, frame)
+    assert updated["portfolio"]["annualized_return"] != 999.0
+    assert updated["portfolio"]["gross_annualized_return"] > 0

@@ -59,15 +59,57 @@ def test_signal_metrics_computes_icir():
     assert metrics["icir"] is not None
 
 
-def test_portfolio_metrics_uses_return_column():
+def test_portfolio_metrics_uses_account_curve_for_net():
+    """净口径指标来自账户净值曲线（account），毛口径来自 qlib 的 return 列。"""
     from tidequant.evaluate import portfolio_metrics
 
     idx = pd.date_range("2020-01-01", periods=10, freq="B")
+    gross = [0.0] * 10
+    account = [1e9]
+    for value in gross[1:]:
+        account.append(account[-1] * (1 + value))
     df = pd.DataFrame(
-        {"return": [0.01] * 10, "bench": [0.0] * 10, "account": [1e9] * 10},
+        {"account": account, "return": gross, "turnover": [0.0] * 10, "bench": [0.0] * 10},
         index=idx,
     )
     metrics = portfolio_metrics(df)
-    assert metrics["annualized_return"] == pytest.approx(0.01 * 238)
+    # 账户净值不变 → 净收益为 0
+    assert metrics["annualized_return"] == pytest.approx(0.0)
     assert metrics["max_drawdown"] == pytest.approx(0.0)
-    assert metrics["information_ratio"] > 0
+    assert metrics["gross_annualized_return"] == pytest.approx(0.0)
+
+
+def test_portfolio_metrics_includes_avg_turnover():
+    from tidequant.evaluate import portfolio_metrics
+
+    idx = pd.to_datetime(["2020-01-02", "2020-01-03", "2020-01-06"])
+    df = pd.DataFrame(
+        {
+            "account": [1e9, 1.01e9, 1.015e9],
+            "return": [0.01, -0.02, 0.005],
+            "turnover": [0.2, 0.4, 0.3],
+            "bench": [0.0, 0.01, 0.0],
+        },
+        index=idx,
+    )
+    metrics = portfolio_metrics(df)
+    assert metrics["avg_turnover"] == pytest.approx(0.3)
+
+
+def test_portfolio_metrics_reports_net_and_gross():
+    """qlib 的 report_normal['return'] 是成本前口径，净值曲线（account）才是含成本的真值。"""
+    from tidequant.evaluate import portfolio_metrics
+
+    idx = pd.date_range("2020-01-02", periods=10, freq="B")
+    # account：净值含成本（这里给一条上涨但有波动的曲线）
+    account = [1.0, 1.05, 1.02, 1.08, 1.10, 1.06, 1.12, 1.15, 1.13, 1.20]
+    # return：qlib 口径（成本前），刻意比 account 的涨幅大
+    gross = [0.0, 0.09, 0.03, 0.08, 0.05, 0.03, 0.07, 0.05, 0.03, 0.09]
+    df = pd.DataFrame({"account": account, "return": gross, "bench": [0.0] * 10, "turnover": [0.1] * 10}, index=idx)
+
+    metrics = portfolio_metrics(df)
+    # 净口径：由 account 净值曲线算出的日收益，年化应低于毛口径
+    assert metrics["annualized_return"] < metrics["gross_annualized_return"]
+    assert metrics["gross_annualized_return"] > 0
+    # 净回撤用复利口径（account 曲线），不是 sum 近似
+    assert metrics["max_drawdown"] < 0

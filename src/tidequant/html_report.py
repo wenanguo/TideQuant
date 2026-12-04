@@ -16,11 +16,15 @@ import pandas as pd
 import yaml
 
 PORTFOLIO_LABELS = {
-    "annualized_return": "年化收益",
-    "information_ratio": "信息比率 IR",
-    "max_drawdown": "最大回撤",
-    "excess_annualized_return": "超额年化",
-    "excess_information_ratio": "超额 IR",
+    "annualized_return": "年化收益（净）",
+    "information_ratio": "信息比率 IR（净）",
+    "max_drawdown": "最大回撤（净）",
+    "gross_annualized_return": "年化收益（毛·成本前）",
+    "gross_information_ratio": "信息比率 IR（毛·成本前）",
+    "gross_max_drawdown": "最大回撤（毛·成本前）",
+    "excess_annualized_return": "超额年化（净）",
+    "excess_information_ratio": "超额 IR（净）",
+    "avg_turnover": "日均换手率",
 }
 
 SIGNAL_LABELS = {
@@ -232,6 +236,8 @@ def render_run_report(run_dir: Path) -> str:
 </div>
 
 <h2>组合指标</h2>
+<p class="note">标注「净」的是真实账户净值口径（<strong>含交易成本</strong>，可预期的数字）；
+标注「毛」的是 qlib 的成本前口径，仅供对照。</p>
 {portfolio_cards}
 
 <h2>信号指标</h2>
@@ -261,13 +267,16 @@ def render_run_report(run_dir: Path) -> str:
 
 
 SWEEP_METRIC_LABELS = {
-    "annualized_return": "年化收益",
-    "information_ratio": "信息比率 IR",
-    "max_drawdown": "最大回撤",
-    "excess_annualized_return": "超额年化",
-    "excess_information_ratio": "超额 IR",
+    "annualized_return": "年化收益（净）",
+    "information_ratio": "IR（净）",
+    "max_drawdown": "最大回撤（净）",
+    "gross_annualized_return": "年化（毛）",
+    "gross_information_ratio": "IR（毛）",
+    "excess_annualized_return": "超额年化（净）",
+    "excess_information_ratio": "超额 IR（净）",
     "ic_mean": "IC 均值",
     "icir": "ICIR",
+    "avg_turnover": "日均换手率",
 }
 
 
@@ -404,11 +413,14 @@ def write_sweep_report(sweep_dir: Path, summary: dict, curves: dict[str, dict] |
 
 
 COMPARE_METRIC_LABELS = {
-    "annualized_return": "年化收益",
-    "information_ratio": "信息比率 IR",
-    "max_drawdown": "最大回撤",
-    "excess_annualized_return": "超额年化",
-    "excess_information_ratio": "超额 IR",
+    "annualized_return": "年化收益（净）",
+    "information_ratio": "信息比率 IR（净）",
+    "max_drawdown": "最大回撤（净）",
+    "gross_annualized_return": "年化收益（毛）",
+    "gross_information_ratio": "IR（毛）",
+    "excess_annualized_return": "超额年化（净）",
+    "excess_information_ratio": "超额 IR（净）",
+    "avg_turnover": "日均换手率",
 }
 
 
@@ -550,12 +562,15 @@ def write_compare(root: Path | None = None, run_ids: list[str] | None = None) ->
 
 
 ROBUST_METRIC_LABELS = {
-    "annualized_return": "年化收益",
-    "information_ratio": "信息比率 IR",
-    "max_drawdown": "最大回撤",
-    "excess_annualized_return": "超额年化",
+    "annualized_return": "年化收益（净）",
+    "information_ratio": "IR（净）",
+    "max_drawdown": "最大回撤（净）",
+    "gross_annualized_return": "年化（毛）",
+    "gross_information_ratio": "IR（毛）",
+    "excess_annualized_return": "超额年化（净）",
     "ic_mean": "IC 均值",
     "icir": "ICIR",
+    "avg_turnover": "日均换手率",
 }
 
 
@@ -838,7 +853,7 @@ def render_index(rows: list[dict], links: dict[str, str]) -> str:
 </head>
 <body>
 <h1>TideQuant 运行索引</h1>
-<div class="meta">共 {len(rows)} 次运行 · 数值列已高亮最优值</div>
+<div class="meta">共 {len(rows)} 次运行 · 数值列已高亮最优值 · 「净」= 含交易成本的真实净值口径</div>
 {table}
 </body>
 </html>

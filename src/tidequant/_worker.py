@@ -30,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--valid", nargs=2, required=True, metavar=("START", "END"))
     parser.add_argument("--test", nargs=2, required=True, metavar=("START", "END"))
     parser.add_argument("--seeds", required=True, help="逗号分隔的种子列表")
+    parser.add_argument("--override", action="append", default=[], help="覆盖配置项，可重复")
     args = parser.parse_args(argv)
 
     from tidequant.backtest import run_backtest
@@ -42,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
 
     seeds = [int(item.strip()) for item in args.seeds.split(",") if item.strip()]
 
-    cfg = load_config(args.config)
+    cfg = load_config(args.config, list(args.override))
     cfg.segments.train = list(args.train)
     cfg.segments.valid = list(args.valid)
     cfg.segments.test = list(args.test)
