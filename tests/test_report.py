@@ -66,7 +66,6 @@ def test_equity_frame_normalizes_account_and_compounds_benchmark():
 
 
 def test_recompute_summary_uses_account_curve():
-    import json
 
     from tidequant.report import recompute_summary
 

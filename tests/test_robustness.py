@@ -1,5 +1,6 @@
-import pytest
 from pathlib import Path
+
+import pytest
 
 from tidequant.config import WalkForwardConfig
 from tidequant.robustness import generate_windows, resolve_windows
