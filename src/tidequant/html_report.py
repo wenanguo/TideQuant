@@ -595,7 +595,7 @@ def _robust_window_chart(rows: list[dict]) -> str | None:
 
 
 def _robust_seed_chart(rows: list[dict]) -> str | None:
-    """多 seed 下的指标分布箱线图。"""
+    """按窗口分组的箱线图：每个窗口内多个 seed 的分布。"""
     import io
 
     import matplotlib
@@ -605,13 +605,21 @@ def _robust_seed_chart(rows: list[dict]) -> str | None:
 
     if len({r.get("seed") for r in rows}) < 2:
         return None
-    annual = [(r.get("portfolio") or {}).get("annualized_return") for r in rows]
-    annual = [v for v in annual if isinstance(v, (int, float))]
-    if not annual:
+    per_window: dict[int, list[float]] = {}
+    for row in rows:
+        value = (row.get("portfolio") or {}).get("annualized_return")
+        if isinstance(value, (int, float)) and value == value:
+            per_window.setdefault(row.get("window_index", 0), []).append(float(value))
+    if not per_window:
         return None
-    fig, ax = plt.subplots(figsize=(6, 3.6))
-    ax.boxplot([annual], labels=["Annualized Return"], showmeans=True)
+
+    labels = [f"W{key}" for key in sorted(per_window)]
+    data = [per_window[key] for key in sorted(per_window)]
+    fig, ax = plt.subplots(figsize=(max(6, len(labels) * 1.2), 4))
+    ax.boxplot(data, labels=labels, showmeans=True)
     ax.axhline(0.0, color="#888", linewidth=0.8)
+    ax.set_title("Annualized Return by Window (spread = seed effect)")
+    ax.set_ylabel("Annualized Return")
     ax.grid(alpha=0.3, axis="y")
     fig.tight_layout()
     buffer = io.BytesIO()
@@ -650,6 +658,23 @@ def render_robust_report(summary: dict) -> str:
             ("窗口数", len(windows)),
         ]
     )
+
+    variation = summary.get("variation") or {}
+    variation_cards = ""
+    annual_variation = variation.get("annualized_return") or {}
+    if annual_variation.get("seed_std_mean") is not None:
+        variation_cards = (
+            "<h2>波动来源分解</h2>"
+            + _cards(
+                [
+                    ("窗口效应（窗口间标准差）", annual_variation.get("window_std")),
+                    ("种子效应（窗口内标准差均值）", annual_variation.get("seed_std_mean")),
+                    ("每窗口 seed 数", annual_variation.get("seeds_per_window")),
+                ]
+            )
+            + "<p class='note'>两者相差越大，说明业绩越由该维度主导；"
+            "若窗口效应远大于种子效应，说明结果对训练随机性不敏感。</p>"
+        )
 
     window_rows = []
     for window in windows:
@@ -717,6 +742,7 @@ def render_robust_report(summary: dict) -> str:
 <h2>汇总</h2>
 {win_cards}
 {"".join(cards)}
+{variation_cards}
 
 <h2>按窗口的指标</h2>
 {"".join(charts)}

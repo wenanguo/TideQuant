@@ -102,6 +102,32 @@ def aggregate_metrics(rows: list[dict]) -> dict:
     return stats
 
 
+def seed_variation(rows: list[dict], metric: str = "annualized_return") -> dict:
+    """区分「窗口造成的波动」与「换种子造成的波动」。
+
+    对每个窗口，算该窗口内多个 seed 的标准差（种子效应），再取这些标准差的
+    平均；窗口之间的标准差则是窗口效应。两者相比可看出哪个维度更主导。
+    """
+    per_window: dict[int, list[float]] = {}
+    for row in rows:
+        value = (row.get("portfolio") or {}).get(metric, (row.get("signal") or {}).get(metric))
+        if isinstance(value, (int, float)) and value == value:
+            per_window.setdefault(row.get("window_index", 0), []).append(float(value))
+
+    if not per_window:
+        return {"metric": metric, "seed_std_mean": None, "window_std": None, "windows": 0}
+
+    within = [(pd.Series(values).std(ddof=1) if len(values) > 1 else 0.0) for values in per_window.values()]
+    means = pd.Series([pd.Series(values).mean() for values in per_window.values()], dtype=float)
+    return {
+        "metric": metric,
+        "seed_std_mean": float(sum(within) / len(within)),
+        "window_std": float(means.std(ddof=1)) if len(means) > 1 else 0.0,
+        "windows": len(per_window),
+        "seeds_per_window": max(len(v) for v in per_window.values()),
+    }
+
+
 @dataclass
 class RobustResult:
     """一次稳健性检验的结果。"""
@@ -149,6 +175,10 @@ def run_robustness(cfg: ExperimentConfig, root: Path | None = None) -> RobustRes
             )
 
     stats = aggregate_metrics(rows)
+    variation = {
+        "annualized_return": seed_variation(rows, "annualized_return"),
+        "information_ratio": seed_variation(rows, "information_ratio"),
+    }
     summary = {
         "robust_id": robust_id,
         "experiment": cfg.experiment.name,
@@ -162,6 +192,7 @@ def run_robustness(cfg: ExperimentConfig, root: Path | None = None) -> RobustRes
         "stats": stats,
         "win_rate_annualized": stats.get("win_rate_annualized"),
         "win_rate_ir": stats.get("win_rate_ir"),
+        "variation": variation,
     }
 
     (robust_dir / "summary.json").write_text(
