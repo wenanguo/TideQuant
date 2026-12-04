@@ -9,7 +9,8 @@ def test_load_baseline_config():
     assert cfg.experiment.name == "baseline_lightgbm"
     assert cfg.data.universe == "csi300"
     assert cfg.model.class_ == "LGBModel"
-    assert cfg.strategy.kwargs["topk"] == 50
+    # 基线配置的 topk（当前为 valid 段扫参选出的 20）
+    assert cfg.strategy.kwargs["topk"] == 20
     assert cfg.segments.test == ["2017-01-01", "2020-09-25"]
     assert cfg.backtest.exchange_kwargs["open_cost"] == 0.0005
 

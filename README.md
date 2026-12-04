@@ -56,7 +56,7 @@ sweep:      {params, select_by, segment} # 参数扫描网格
 |---|---|
 | 股票池 | `data.universe`（`csi300` / `csi500` / `csi100` / `all`） |
 | 训练/验证/测试区间 | `segments.train` / `valid` / `test` |
-| 持有多少只、换多少只 | `strategy.kwargs.topk` / `n_drop` |
+| 持有多少只、换多少只 | `strategy.kwargs.topk` / `n_drop`（当前 `topk=20`，由 valid 段扫参选出） |
 | 模型超参 | `model.kwargs.*`（LightGBM 参数） |
 | 交易成本 | `backtest.exchange_kwargs.open_cost` / `close_cost` |
 
@@ -158,6 +158,19 @@ uv run tq robust --seeds 42,7,2024 # 叠加多个 seed（训练次数 = 窗口�
 
 结果要这样读：**均值会骗人，最差情况（最小值）才是你能拿来预期的数字**。页面同时给出
 mean / std / min / max / median 与胜率（年化>0、IR>0 的比例）。
+
+**当前基线的实测结果**（6 个 walk-forward 窗口 × 1 seed，2014–2019 逐年，test 段互不重叠）：
+
+| | topk=50（qlib 默认） | topk=20（当前基线） |
+|---|---|---|
+| 年化 mean / std | 29.3% / 26.5% | **37.6%** / 28.2% |
+| 年化 min（最差） | **-9.9%** | **+8.4%** |
+| IR mean / min | 1.52 / **-0.43** | **1.85 / +0.37** |
+| 回撤 mean / 最差 | -20.7% / -48.5% | -17.7% / **-42.2%** |
+| 胜率（年化>0 的窗口） | 5/6 | **6/6** |
+
+`topk=20` 的优势**在 6 个不同市场时期都成立**，不是单一切分的运气；最差情况从亏损翻成盈利，
+是这次参数选择最有价值的证据。
 
 ### 第 6 步：历史运行
 
