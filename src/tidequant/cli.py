@@ -64,19 +64,67 @@ def run(
 @app.command(name="report")
 def report_command(
     all_: bool = typer.Option(False, "--all", help="强制重建所有 run 的报告"),
+    recompute: bool = typer.Option(False, "--recompute", help="用当前指标口径重算组合指标（不需要重跑训练）"),
 ) -> None:
     """补生成 HTML 报告并重建索引页。"""
+    import json
+
+    import pandas as pd
+
     from tidequant.html_report import write_index, write_run_report
+    from tidequant.report import recompute_summary
     from tidequant.runs import iter_run_dirs
 
     generated = 0
-    for run_dir in iter_run_dirs():
+    recomputed = 0
+    run_dir_list = iter_run_dirs()
+    for run_dir in run_dir_list:
+        if recompute:
+            summary_path = run_dir / "summary.json"
+            report_path = run_dir / "report_normal.csv"
+            if summary_path.is_file() and report_path.is_file():
+                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                frame = pd.read_csv(report_path, index_col=0, parse_dates=True)
+                updated = recompute_summary(summary, frame)
+                summary_path.write_text(
+                    json.dumps(updated, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
+                )
+                recomputed += 1
         target = run_dir / "report.html"
-        if all_ or not target.exists():
+        if all_ or recompute or not target.exists():
             write_run_report(run_dir)
             generated += 1
+    if recompute:
+        _rewrite_index(run_dir_list)
     index = write_index()
     typer.echo(f"生成/更新了 {generated} 个 run 的报告，索引页: {index}")
+    if recompute:
+        typer.echo(f"按当前口径重算了 {recomputed} 个 run 的组合指标")
+
+
+def _rewrite_index(run_dirs: list[Path]) -> None:
+    """用重算后的 summary 覆盖 runs/index.jsonl（保持原有顺序）。"""
+    import json
+
+    from tidequant.runs import run_root
+
+    base = run_root()
+    index_file = base / "index.jsonl"
+    if not index_file.is_file():
+        return
+    updated: dict[str, dict] = {}
+    for run_dir in run_dirs:
+        summary_path = run_dir / "summary.json"
+        if summary_path.is_file():
+            updated[run_dir.name] = json.loads(summary_path.read_text(encoding="utf-8"))
+    lines = []
+    for line in index_file.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        run_id = str(entry.get("run_id", ""))
+        lines.append(json.dumps(updated.get(run_id, entry), ensure_ascii=False, default=str))
+    index_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 @app.command(name="sweep")
@@ -118,11 +166,13 @@ def robust_command(
         Path("configs/baseline_lightgbm.yaml"), exists=True, readable=True, help="实验配置文件 (YAML)"
     ),
     seeds: str | None = typer.Option(None, "--seeds", help="覆盖 robust.seeds，逗号分隔"),
+    override: list[str] | None = typer.Option(None, "--override", help="覆盖配置项，如 strategy.kwargs.topk=50"),
 ) -> None:
     """多窗口 + 多 seed 的样本外稳健性检验。"""
     from tidequant.robustness import resolve_windows, run_robustness
 
-    cfg = load_config(config)
+    overrides = list(override or [])
+    cfg = load_config(config, overrides)
     if seeds:
         cfg.robust.seeds = [int(item.strip()) for item in seeds.split(",") if item.strip()]
 
@@ -137,7 +187,7 @@ def robust_command(
             f" | test {window['test'][0]}~{window['test'][1]}"
         )
 
-    result = run_robustness(cfg, config_path=Path(config))
+    result = run_robustness(cfg, config_path=Path(config), overrides=overrides)
     typer.echo(f"robust_id: {result.robust_id}")
     typer.echo(f"产物目录: {result.robust_dir}")
     stats = result.summary.get("stats") or {}

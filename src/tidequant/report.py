@@ -112,6 +112,19 @@ def _plot_ic(ic: pd.Series, path: Path) -> None:
     plt.close(fig)
 
 
+def recompute_summary(summary: dict, report_normal: pd.DataFrame) -> dict:
+    """用当前指标口径重算 summary 里的组合指标。
+
+    指标定义变了（例如从毛口径改成净口径）时，不必重跑训练 —— 组合日报里
+    就有账户净值曲线，直接重算即可。
+    """
+    from tidequant.evaluate import portfolio_metrics
+
+    updated = dict(summary)
+    updated["portfolio"] = portfolio_metrics(report_normal)
+    return updated
+
+
 def write_run_artifacts(
     run_dir_path: Path,
     summary: dict[str, Any],

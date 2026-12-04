@@ -1,4 +1,5 @@
 import pytest
+from pathlib import Path
 
 from tidequant.config import WalkForwardConfig
 from tidequant.robustness import generate_windows, resolve_windows
@@ -120,3 +121,27 @@ def test_worker_module_exists():
 
     module = importlib.import_module("tidequant._worker")
     assert callable(module.main)
+
+
+def test_worker_command_includes_overrides(monkeypatch):
+    """子进程必须拿到 --override，否则父进程的覆盖会丢失（曾导致对照实验跑出相同数字）。"""
+    from tidequant.config import ExperimentConfig
+    from tidequant.robustness import _evaluate_window_in_subprocess
+
+    captured = {}
+
+    class FakeProc:
+        returncode = 0
+        stdout = '__TQ_RESULT__[{"seed": 42, "portfolio": {}, "signal": {}}]'
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return FakeProc()
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+    cfg = ExperimentConfig(experiment={"name": "x"})
+    _evaluate_window_in_subprocess(cfg, Path("configs/x.yaml"), [42], ["strategy.kwargs.topk=50"])
+    cmd = captured["cmd"]
+    assert "--override" in cmd
+    assert "strategy.kwargs.topk=50" in cmd

@@ -139,7 +139,12 @@ class RobustResult:
     robust_dir: Path
 
 
-def _evaluate_window_in_subprocess(cfg: ExperimentConfig, config_path: Path, seeds: list[int]) -> list[dict]:
+def _evaluate_window_in_subprocess(
+    cfg: ExperimentConfig,
+    config_path: Path,
+    seeds: list[int],
+    overrides: list[str] | None = None,
+) -> list[dict]:
     """在独立子进程里评估一个窗口的多个 seed，避免长循环把内存压垮。
 
     同一窗口内多个 seed 共用同一份特征与数据集（特征计算是最贵的一步），
@@ -162,6 +167,8 @@ def _evaluate_window_in_subprocess(cfg: ExperimentConfig, config_path: Path, see
         "--seeds",
         ",".join(str(seed) for seed in seeds),
     ]
+    for override in overrides or []:
+        cmd += ["--override", override]
     proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     marker = "__TQ_RESULT__"
     for line in (proc.stdout or "").splitlines():
@@ -175,6 +182,7 @@ def run_robustness(
     cfg: ExperimentConfig,
     root: Path | None = None,
     config_path: Path | None = None,
+    overrides: list[str] | None = None,
 ) -> RobustResult:
     """按窗口 × seed 逐次训练评估，产出样本外稳健性统计。"""
     from datetime import datetime
@@ -198,7 +206,7 @@ def run_robustness(
         variant.segments.test = list(window["test"])
 
         if config_path is not None:
-            window_metrics = _evaluate_window_in_subprocess(variant, config_path, seeds)
+            window_metrics = _evaluate_window_in_subprocess(variant, config_path, seeds, overrides)
         else:
             window_metrics = []
             for seed in seeds:
