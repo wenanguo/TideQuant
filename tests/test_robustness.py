@@ -72,3 +72,26 @@ def test_resolve_windows_requires_config():
     cfg = ExperimentConfig(experiment={"name": "x"})
     with pytest.raises(ValueError):
         resolve_windows(cfg)
+
+
+def test_aggregate_metrics_computes_stats():
+    from tidequant.robustness import aggregate_metrics
+
+    rows = [
+        {"portfolio": {"annualized_return": 0.10, "information_ratio": 0.8}, "signal": {"ic_mean": 0.02}},
+        {"portfolio": {"annualized_return": 0.20, "information_ratio": 1.2}, "signal": {"ic_mean": 0.04}},
+        {"portfolio": {"annualized_return": -0.05, "information_ratio": -0.2}, "signal": {"ic_mean": 0.01}},
+    ]
+    stats = aggregate_metrics(rows)
+    assert stats["annualized_return"]["mean"] == pytest.approx((0.10 + 0.20 - 0.05) / 3)
+    assert stats["annualized_return"]["min"] == pytest.approx(-0.05)
+    assert stats["annualized_return"]["max"] == pytest.approx(0.20)
+    assert stats["annualized_return"]["median"] == pytest.approx(0.10)
+    assert stats["win_rate_annualized"] == pytest.approx(2 / 3)
+
+
+def test_aggregate_metrics_empty_rows():
+    from tidequant.robustness import aggregate_metrics
+
+    stats = aggregate_metrics([])
+    assert "annualized_return" not in stats

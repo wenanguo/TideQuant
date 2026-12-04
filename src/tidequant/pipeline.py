@@ -55,6 +55,31 @@ def run_pipeline_dry(cfg: ExperimentConfig, root: Path | None = None) -> dict[st
     }
 
 
+def train_and_evaluate(cfg: ExperimentConfig) -> dict[str, Any]:
+    """训练一次并在 ``segments.test`` 上评估，返回组合与信号指标。
+
+    与 :func:`run_experiment` 的区别：不落盘任何产物，只返回指标 —— 供
+    稳健性检验批量调用（每次窗口/种子都要重新训练）。
+    """
+    from tidequant.backtest import run_backtest
+    from tidequant.dataset import build_dataset, build_handler, fetch_label
+    from tidequant.evaluate import portfolio_metrics, signal_metrics
+    from tidequant.model import build_model
+
+    _prepare_runtime(cfg, None)
+    with experiment_recorder(cfg.experiment.name, sqlite_uri(Path.cwd() / ".tidequant" / "mlflow.db")):
+        handler = build_handler(cfg)
+        dataset = build_dataset(cfg, handler)
+        model = build_model(cfg)
+        model.fit(dataset)
+        pred = model.predict(dataset, segment="test")
+        label = fetch_label(cfg, "test")
+        result = run_backtest(cfg, pred, segment="test")
+        portfolio = portfolio_metrics(result.report_normal)
+        signal = signal_metrics(pred, label)
+    return {"portfolio": portfolio, "signal": signal}
+
+
 def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult:
     """跑完整流水线并把产物落到 ``runs/<run_id>/``。"""
     _provider_uri, dirs = _prepare_runtime(cfg, root)

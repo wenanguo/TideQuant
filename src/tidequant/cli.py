@@ -112,6 +112,44 @@ def compare_command(
     typer.echo(f"对比页: {target}")
 
 
+@app.command(name="robust")
+def robust_command(
+    config: Path = typer.Argument(
+        Path("configs/baseline_lightgbm.yaml"), exists=True, readable=True, help="实验配置文件 (YAML)"
+    ),
+    seeds: str | None = typer.Option(None, "--seeds", help="覆盖 robust.seeds，逗号分隔"),
+) -> None:
+    """多窗口 + 多 seed 的样本外稳健性检验。"""
+    from tidequant.robustness import resolve_windows, run_robustness
+
+    cfg = load_config(config)
+    if seeds:
+        cfg.robust.seeds = [int(item.strip()) for item in seeds.split(",") if item.strip()]
+
+    windows = resolve_windows(cfg)
+    seed_list = list(cfg.robust.seeds) or [cfg.experiment.seed]
+    trainings = len(windows) * len(seed_list)
+    typer.echo(f"窗口数: {len(windows)}  seeds: {seed_list}  训练次数: {trainings}")
+    typer.echo(f"预计耗时: 约 {trainings * 3} 分钟（每次训练约 3 分钟）")
+    for index, window in enumerate(windows):
+        typer.echo(
+            f"  W{index}: train {window['train'][0]}~{window['train'][1]}"
+            f" | test {window['test'][0]}~{window['test'][1]}"
+        )
+
+    result = run_robustness(cfg)
+    typer.echo(f"robust_id: {result.robust_id}")
+    typer.echo(f"产物目录: {result.robust_dir}")
+    stats = result.summary.get("stats") or {}
+    for key in ("annualized_return", "information_ratio", "max_drawdown"):
+        item = stats.get(key)
+        if item:
+            typer.echo(
+                f"  {key}: mean={item['mean']:.4f} std={item['std']:.4f} min={item['min']:.4f} max={item['max']:.4f}"
+            )
+    typer.echo(f"  年化>0 比例: {result.summary.get('win_rate_annualized')}")
+
+
 @app.command(name="list")
 def list_runs_command() -> None:
     """列出历史运行。"""
