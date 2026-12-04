@@ -102,19 +102,50 @@ def summarize_risk(risk: Any) -> dict[str, Any]:
     }
 
 
-def portfolio_metrics(report_normal: pd.DataFrame) -> dict[str, Any]:
-    """组合层风险指标（年化收益、信息比率、最大回撤）。
+def _net_returns(report_normal: pd.DataFrame) -> pd.Series:
+    """真实账户净值的日收益（含交易成本）。
 
-    ``qlib.contrib.evaluate.risk_analysis`` 接受的是**日收益序列**（Series），
-    不是组合日报 DataFrame；同时额外给出相对基准的超额收益指标。
+    qlib 的 ``report_normal['return']`` 是**成本前**口径：它把成本加回了收益
+    （``return = (earning + cost) / last_account``）。账户净值 ``account`` 才是
+    含交易成本的真值，所以净口径的指标一律从 ``account`` 推导。
+    """
+    account = report_normal["account"].astype(float)
+    return account.pct_change().dropna()
+
+
+def _compound_drawdown(series: pd.Series) -> float:
+    """按净值曲线算复利口径的最大回撤（比 qlib 的 sum 近似更贴近真实体验）。"""
+    curve = series / series.iloc[0]
+    return float((curve / curve.cummax() - 1).min())
+
+
+def portfolio_metrics(report_normal: pd.DataFrame) -> dict[str, Any]:
+    """组合层指标。
+
+    - ``annualized_return`` / ``information_ratio`` / ``max_drawdown`` 是**净口径**
+      （真实账户净值，含交易成本）—— 这才是能拿来预期的数字；
+    - ``gross_*`` 是 qlib 的成本前口径（``report_normal['return']``）；
+    - ``excess_*`` 是相对基准的超额（净口径）。
     """
     from qlib.contrib.evaluate import risk_analysis
 
-    returns = report_normal["return"].astype(float)
-    metrics = summarize_risk(risk_analysis(returns, freq="day"))
+    net_returns = _net_returns(report_normal)
+    metrics = summarize_risk(risk_analysis(net_returns, freq="day"))
+    metrics["max_drawdown"] = _compound_drawdown(report_normal["account"].astype(float))
+
+    gross_returns = report_normal["return"].astype(float)
+    gross = summarize_risk(risk_analysis(gross_returns, freq="day"))
+    metrics["gross_annualized_return"] = gross["annualized_return"]
+    metrics["gross_information_ratio"] = gross["information_ratio"]
+    metrics["gross_max_drawdown"] = gross["max_drawdown"]
+
     if "bench" in report_normal.columns:
-        excess = returns - report_normal["bench"].astype(float)
-        excess_metrics = summarize_risk(risk_analysis(excess, freq="day"))
-        metrics["excess_annualized_return"] = excess_metrics["annualized_return"]
-        metrics["excess_information_ratio"] = excess_metrics["information_ratio"]
+        bench = report_normal["bench"].astype(float)
+        aligned_bench = bench.reindex(net_returns.index).fillna(0.0)
+        excess_returns = net_returns - aligned_bench
+        excess = summarize_risk(risk_analysis(excess_returns, freq="day"))
+        metrics["excess_annualized_return"] = excess["annualized_return"]
+        metrics["excess_information_ratio"] = excess["information_ratio"]
+    if "turnover" in report_normal.columns:
+        metrics["avg_turnover"] = float(report_normal["turnover"].astype(float).mean())
     return metrics
