@@ -92,3 +92,12 @@ def test_robust_config_defaults(tmp_path):
     assert cfg.robust.seeds == []
     assert cfg.robust.windows == []
     assert cfg.robust.walk_forward is None
+
+
+def test_override_accepts_alias_and_attribute_name():
+    """``strategy.class`` 与 ``strategy.class_`` 都应可用（配置里 class 是 class_ 的别名）。"""
+    cfg = load_config("configs/baseline_lightgbm.yaml")
+    out = apply_overrides(cfg, ["strategy.class=PeriodicTopkStrategy"])
+    assert out.strategy.class_ == "PeriodicTopkStrategy"
+    out2 = apply_overrides(cfg, ["strategy.class_=PeriodicTopkStrategy"])
+    assert out2.strategy.class_ == "PeriodicTopkStrategy"

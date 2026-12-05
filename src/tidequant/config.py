@@ -146,12 +146,23 @@ def apply_overrides(cfg: ExperimentConfig, overrides: list[str] | None = None) -
                 raise ValueError(f"未知配置路径: {path!r}（来自 {override!r}）")
             target[leaf] = _parse_value(raw_value)
         elif isinstance(target, BaseModel):
-            if not hasattr(target, leaf):
+            name = _resolve_field(target, leaf)
+            if name is None:
                 raise ValueError(f"未知配置路径: {path!r}（来自 {override!r}）")
-            setattr(target, leaf, _parse_value(raw_value))
+            setattr(target, name, _parse_value(raw_value))
         else:
             raise ValueError(f"未知配置路径: {path!r}（来自 {override!r}）")
     return new
+
+
+def _resolve_field(model: BaseModel, part: str) -> str | None:
+    """在模型里找字段：先按属性名，再按别名（如 ``class`` / ``class_``）。"""
+    if hasattr(model, part):
+        return part
+    for name, field in type(model).model_fields.items():
+        if field.alias == part:
+            return name
+    return None
 
 
 def _descend(target: Any, part: str, override: str) -> Any:
@@ -160,9 +171,10 @@ def _descend(target: Any, part: str, override: str) -> Any:
             raise ValueError(f"未知配置路径: {part!r}（来自 {override!r}）")
         return target[part]
     if isinstance(target, BaseModel):
-        if not hasattr(target, part):
+        name = _resolve_field(target, part)
+        if name is None:
             raise ValueError(f"未知配置路径: {part!r}（来自 {override!r}）")
-        return getattr(target, part)
+        return getattr(target, name)
     raise ValueError(f"未知配置路径: {part!r}（来自 {override!r}）")
 
 
