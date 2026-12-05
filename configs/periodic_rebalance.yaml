@@ -1,0 +1,81 @@
+# 按周期整体重排的策略实验
+#
+# 背景：IC 衰减分析显示信号的预测力在 3–4 个交易日达到峰值（IC(3)=0.0547 > IC(1)=0.0478），
+# 10 日后衰减 38%。而 qlib 的 TopkDropoutStrategy 是每日调仓（每天换 n_drop 只），
+# 持仓年龄呈几何分布（同时持有一堆 1 天仓和一堆 20 天仓，而 20 天仓几乎没有预测力）。
+#
+# 这里改用 PeriodicTopkStrategy：每 period 个交易日整体重排一次（n_drop = topk），
+# 让持仓年龄与信号有效期对齐，同时把换手率从「每日换 25%」变成「每 period 天换 100%」。
+#
+# 在 valid 段扫参（防泄漏纪律：不动 test 段）。
+experiment:
+  name: periodic_rebalance
+  tag: null
+  seed: 42
+
+data:
+  provider_uri: null
+  region: cn
+  universe: csi300
+  cache_dir: .tidequant/cache
+  kernels: 4
+
+handler:
+  name: alpha158
+  custom_features: []
+  label: "Ref($close, -2)/Ref($close, -1) - 1"
+
+segments:
+  train: ["2008-01-01", "2014-12-31"]
+  valid: ["2015-01-01", "2016-12-31"]
+  test: ["2017-01-01", "2020-09-25"]
+
+model:
+  class: LGBModel
+  module_path: qlib.contrib.model.gbdt
+  kwargs:
+    loss: mse
+    colsample_bytree: 0.8879
+    learning_rate: 0.02
+    subsample: 0.8789
+    num_leaves: 20
+    num_boost_round: 200
+    early_stopping_rounds: 50
+
+strategy:
+  class: PeriodicTopkStrategy
+  module_path: tidequant.strategy
+  kwargs:
+    topk: 20
+    n_drop: 20        # = topk → 每次重排整体换手
+    period: 4         # 每 4 个交易日重排一次（扫描时被覆盖）
+    hold_thresh: 1
+
+backtest:
+  benchmark: SH000300
+  account: 1000000000
+  exchange_kwargs:
+    freq: day
+    limit_threshold: 0.095
+    deal_price: close
+    open_cost: 0.0005
+    close_cost: 0.0015
+    min_cost: 5
+
+sweep:
+  params:
+    strategy.kwargs.period: [2, 3, 4, 6, 8]
+    strategy.kwargs.topk: [10, 20, 50, 100]
+  select_by: information_ratio
+  segment: valid
+
+robust:
+  seeds: [42]
+  windows: []
+  walk_forward:
+    start: "2008-01-01"
+    train_years: 5
+    valid_years: 1
+    test_years: 1
+    step_years: 1
+    end: "2020-09-25"
