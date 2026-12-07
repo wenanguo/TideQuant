@@ -68,10 +68,18 @@ def init_qlib(provider_uri: Path, cache_dir: Path, region: str = "cn", kernels: 
     extra: dict[str, Any] = {}
     if kernels:
         extra["kernels"] = int(kernels)
+    # 打开数据集缓存：qlib 客户端模式默认关闭它，导致每次都重算特征
+    # （既慢又吃内存）。缓存落在项目内的 cache_dir，第一次算完后后续直接读盘。
+    # SimpleDatasetCache 的目录取自 C['local_cache_path']，不接受 kwargs。
+    cache_root = Path(cache_dir) / "qlib_cache"
+    extra["local_cache_path"] = str(cache_root)
+    extra["dataset_cache"] = {
+        "class": "SimpleDatasetCache",
+        "module_path": "qlib.data.cache",
+    }
     qlib.init(
         provider_uri=str(provider_uri),
         region=region_const,
-        local_cache_path=str(Path(cache_dir)),
         **extra,
     )
     _INITIALIZED = True
@@ -149,6 +157,41 @@ def check_environment(provider_uri: Path) -> list[CheckResult]:
             detail=str(instruments),
         )
     )
+    free_gb = None
+    try:
+        import ctypes
+
+        class _MemoryStatusEx(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        status = _MemoryStatusEx()
+        status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            free_gb = status.ullAvailPhys / (1024**3)
+    except Exception:  # noqa: BLE001 - 内存检查只是提示，不该让它失败
+        free_gb = None
+
+    if free_gb is not None:
+        ok = free_gb >= 2.0
+        results.append(
+            CheckResult(
+                name="可用内存",
+                ok=ok,
+                detail=f"{free_gb:.2f} GB 可用"
+                + ("" if ok else "（低于 2GB，qlib 算特征会 OOM：先关掉占内存的应用，或调小 data.kernels）"),
+            )
+        )
+
     all_instruments = provider / "instruments" / "all.txt"
     if all_instruments.is_file():
         count = sum(1 for line in all_instruments.read_text(encoding="utf-8").splitlines() if line.strip())

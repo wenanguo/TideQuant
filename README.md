@@ -301,6 +301,24 @@ uv run tq style <run_id>          # 用存档的预测值分析，不用重训
 不是真实的多因子风格模型。所以这个结论只能说「**不是这四个简单代理的代理**」，
 不能替代 Barra 之类的正规中性化。
 
+### 排名缓冲策略：用少量 alpha 换大量成本
+
+```yaml
+strategy:
+  class: BufferedTopkStrategy
+  module_path: tidequant.strategy
+  kwargs:
+    topk: 20
+    buffer: 0        # 排名缓冲带：持仓排名跌出 top(k+buffer) 才卖
+```
+
+基线（`TopkDropoutStrategy`）每天固定换掉 n_drop 只，日均换手 46%、成本吃掉毛收益 43.7%。
+`BufferedTopkStrategy` 给持仓一个**排名缓冲带**：只有当持仓的信号排名跌出
+`top(k + buffer)` 时才卖出。buffer 越大 → 换手越低，但持仓可能包含排名较差的标的
+（牺牲一部分 alpha）。这是一次显式的权衡，由净口径检验来评判。
+
+扫描：`uv run tq sweep configs/buffer_sweep.yaml`（扫 buffer ∈ 0/5/10/20/40，valid 段）
+
 ### 周期重排策略：一次被证伪的假设
 
 基于 IC 衰减（峰值在 3–4 天）提出了一个假设：**持仓年龄应该与信号有效期对齐**。
@@ -452,6 +470,7 @@ src/tidequant/
   report.py         summary.json / CSV / PNG 落盘
   html_report.py    HTML 报告（详情页 / 索引页 / 扫描页 / 对比页），零新增依赖
   analysis.py       分层检验 + 中性化检验 + 换手归因
+  strategy.py       组合策略：排名缓冲（降换手）、周期重排
   sweep.py          策略参数扫描（训练一次，扫描多组组合）
   pipeline.py       端到端编排（含 IC 衰减、隐含持有期）
   robustness.py     稳健性检验（walk-forward 窗口生成、逐窗口训练、汇总统计）

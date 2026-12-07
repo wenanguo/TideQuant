@@ -1,0 +1,76 @@
+# 排名缓冲带扫描：用「少量 alpha」换「大量成本」
+#
+# 背景：基线（TopkDropoutStrategy topk=20/n_drop=5）日均换手约 46%，成本吃掉毛收益的 43.7%。
+# BufferedTopkStrategy 给持仓一个排名缓冲带：只有排名跌出 top(k+buffer) 才卖。
+# buffer 越大 → 换手越低，但持仓可能包含排名较差的标的（牺牲 alpha）。
+#
+# 在 valid 段扫参（防泄漏纪律：不动 test 段）。
+experiment:
+  name: buffer_sweep
+  tag: null
+  seed: 42
+
+data:
+  provider_uri: null
+  region: cn
+  universe: csi300
+  cache_dir: .tidequant/cache
+  kernels: 1
+
+handler:
+  name: alpha158
+  custom_features: []
+  label: "Ref($close, -2)/Ref($close, -1) - 1"
+
+segments:
+  train: ["2008-01-01", "2014-12-31"]
+  valid: ["2015-01-01", "2016-12-31"]
+  test: ["2017-01-01", "2020-09-25"]
+
+model:
+  class: LGBModel
+  module_path: qlib.contrib.model.gbdt
+  kwargs:
+    loss: mse
+    colsample_bytree: 0.8879
+    learning_rate: 0.02
+    subsample: 0.8789
+    num_leaves: 20
+    num_boost_round: 200
+    early_stopping_rounds: 50
+
+strategy:
+  class: BufferedTopkStrategy
+  module_path: tidequant.strategy
+  kwargs:
+    topk: 20
+    buffer: 0        # 扫描时被覆盖
+    hold_thresh: 1
+
+backtest:
+  benchmark: SH000300
+  account: 1000000000
+  exchange_kwargs:
+    freq: day
+    limit_threshold: 0.095
+    deal_price: close
+    open_cost: 0.0005
+    close_cost: 0.0015
+    min_cost: 5
+
+sweep:
+  params:
+    strategy.kwargs.buffer: [0, 5, 10, 20, 40]
+  select_by: information_ratio
+  segment: valid
+
+robust:
+  seeds: [42]
+  windows: []
+  walk_forward:
+    start: "2008-01-01"
+    train_years: 5
+    valid_years: 1
+    test_years: 1
+    step_years: 1
+    end: "2020-09-25"
