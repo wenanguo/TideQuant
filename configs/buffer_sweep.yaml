@@ -15,7 +15,7 @@ data:
   region: cn
   universe: csi300
   cache_dir: .tidequant/cache
-  kernels: 1
+  kernels: 4
 
 handler:
   name: alpha158
@@ -45,6 +45,7 @@ strategy:
   kwargs:
     topk: 20
     buffer: 0        # 扫描时被覆盖
+    n_drop: 5        # 每日卖出上限（扫描时被覆盖）
     hold_thresh: 1
 
 backtest:
@@ -60,7 +61,8 @@ backtest:
 
 sweep:
   params:
-    strategy.kwargs.buffer: [0, 5, 10, 20, 40]
+    strategy.kwargs.buffer: [0, 10, 20, 40]
+    strategy.kwargs.n_drop: [2, 5]
   select_by: information_ratio
   segment: valid
 
