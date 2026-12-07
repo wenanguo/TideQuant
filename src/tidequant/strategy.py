@@ -1,22 +1,26 @@
-"""组合策略构造。
+"""带排名缓冲的 TopK 策略：降低换手率。
 
-除封装 qlib 的策略配置外，还提供 :class:`PeriodicTopkStrategy` —— 按固定周期
-整体重排的 TopK 策略。
+动机：本项目基线（``TopkDropoutStrategy``，topk=20 / n_drop=5）的日均换手约 46%，
+交易成本吃掉毛收益的 43.7% —— 换手是成本失控的根源。
 
-为什么需要它：IC 衰减分析显示本项目信号的预测力在 **3–4 个交易日**达到峰值，
-而 qlib 的 ``TopkDropoutStrategy`` 是**每日**调仓（每天换掉 n_drop 只）。每日
-部分换仓会让持仓年龄呈几何分布（0–∞ 天），即同时持有一堆 1 天仓和一堆 20 天仓 ——
-而 IC 衰减告诉我们 20 天仓几乎已经没有预测力。按周期整体重排能让**持仓年龄与
-信号的有效期对齐**，并把换手率从「每日部分换」降到「每 K 天全换」。
+``BufferedTopkStrategy`` 的做法：给持仓一个**排名缓冲带**。只有当某只持仓的
+信号排名跌出 ``top(k + buffer)`` 时才卖出，否则继续持有。于是：
+
+- buffer=0 时行为与普通 TopK 一致（持仓跌出 top-k 即换）；
+- buffer 越大，换手越低，但持仓可能包含排名较差的标的（牺牲一部分 alpha）。
+
+这是一个用「少量 alpha」换「大量成本」的显式权衡，交由净口径的检验来评判。
 """
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import pandas as pd
-from qlib.backtest.decision import TradeDecisionWO
+from qlib.backtest.decision import Order, OrderDir, TradeDecisionWO
 from qlib.contrib.strategy import TopkDropoutStrategy
+from qlib.contrib.strategy.signal_strategy import BaseSignalStrategy
 
 from tidequant.config import ExperimentConfig
 
@@ -44,6 +48,130 @@ def build_periodic_strategy_config(
     }
 
 
+def select_sells_buys(
+    ranked: list[str],
+    held: list[str],
+    topk: int,
+    buffer: int = 0,
+) -> tuple[list[str], list[str]]:
+    """按排名缓冲决定卖什么、买什么。
+
+    参数
+    ----
+    ranked : 按信号从好到差排列的标的列表
+    held : 当前持仓
+    topk : 目标持仓数
+    buffer : 排名缓冲带 —— 持仓排名跌出 ``topk + buffer`` 才卖
+
+    返回
+    ----
+    (卖出列表, 买入列表)，买入数等于卖出数，且不会买入仍在持仓的标的。
+    """
+    rank_of = {code: index + 1 for index, code in enumerate(ranked)}
+    band = topk + buffer
+    held_set = set(held)
+
+    sell = [code for code in held if rank_of.get(code, band + 1) > band]
+    remaining = held_set - set(sell)
+    candidates = [code for code in ranked if code not in remaining]
+    buy = candidates[: len(sell)]
+    return sell, buy
+
+
+class BufferedTopkStrategy(BaseSignalStrategy):
+    """带排名缓冲的 TopK 组合策略（见模块文档）。"""
+
+    def __init__(
+        self,
+        *,
+        topk: int,
+        buffer: int = 0,
+        hold_thresh: int = 1,
+        forbid_all_trade_at_limit: bool = True,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        if topk < 1:
+            raise ValueError(f"topk 必须 >= 1，收到 {topk}")
+        if buffer < 0:
+            raise ValueError(f"buffer 必须 >= 0，收到 {buffer}")
+        self.topk = int(topk)
+        self.buffer = int(buffer)
+        self.hold_thresh = int(hold_thresh)
+        self.forbid_all_trade_at_limit = forbid_all_trade_at_limit
+
+    def generate_trade_decision(self, execute_result: Any = None) -> Any:
+        trade_step = self.trade_calendar.get_trade_step()
+        trade_start_time, trade_end_time = self.trade_calendar.get_step_time(trade_step)
+        pred_start_time, pred_end_time = self.trade_calendar.get_step_time(trade_step, shift=1)
+
+        pred_score = self.signal.get_signal(start_time=pred_start_time, end_time=pred_end_time)
+        if isinstance(pred_score, pd.DataFrame):
+            pred_score = pred_score.iloc[:, 0]
+        if pred_score is None:
+            return TradeDecisionWO([], self)
+
+        current_temp = copy.deepcopy(self.trade_position)
+        cash = current_temp.get_cash()
+        current_stock_list = current_temp.get_stock_list()
+        ranked = list(pred_score.sort_values(ascending=False).index)
+        sell, buy = select_sells_buys(ranked, list(current_stock_list), self.topk, self.buffer)
+
+        sell_order_list = []
+        buy_order_list = []
+
+        for code in current_stock_list:
+            if not self.trade_exchange.is_stock_tradable(
+                stock_id=code,
+                start_time=trade_start_time,
+                end_time=trade_end_time,
+                direction=None if self.forbid_all_trade_at_limit else OrderDir.SELL,
+            ):
+                continue
+            if code not in sell:
+                continue
+            time_per_step = self.trade_calendar.get_freq()
+            if current_temp.get_stock_count(code, bar=time_per_step) < self.hold_thresh:
+                continue
+            sell_order = Order(
+                stock_id=code,
+                amount=current_temp.get_stock_amount(code=code),
+                start_time=trade_start_time,
+                end_time=trade_end_time,
+                direction=Order.SELL,
+            )
+            if self.trade_exchange.check_order(sell_order):
+                sell_order_list.append(sell_order)
+                trade_val, trade_cost, _ = self.trade_exchange.deal_order(sell_order, position=current_temp)
+                cash += trade_val - trade_cost
+
+        value = cash / len(buy) if len(buy) > 0 else 0
+        for code in buy:
+            if not self.trade_exchange.is_stock_tradable(
+                stock_id=code,
+                start_time=trade_start_time,
+                end_time=trade_end_time,
+                direction=None if self.forbid_all_trade_at_limit else OrderDir.BUY,
+            ):
+                continue
+            buy_price = self.trade_exchange.get_deal_price(
+                stock_id=code, start_time=trade_start_time, end_time=trade_end_time, direction=OrderDir.BUY
+            )
+            buy_amount = value / buy_price
+            factor = self.trade_exchange.get_factor(stock_id=code, start_time=trade_start_time, end_time=trade_end_time)
+            buy_amount = self.trade_exchange.round_amount_by_trade_unit(buy_amount, factor)
+            buy_order_list.append(
+                Order(
+                    stock_id=code,
+                    amount=buy_amount,
+                    start_time=trade_start_time,
+                    end_time=trade_end_time,
+                    direction=Order.BUY,
+                )
+            )
+        return TradeDecisionWO(sell_order_list + buy_order_list, self)
+
+
 class PeriodicTopkStrategy(TopkDropoutStrategy):
     """按固定周期整体重排的 TopK 策略。
 
@@ -52,6 +180,10 @@ class PeriodicTopkStrategy(TopkDropoutStrategy):
     同时换手率从「每日换 n_drop/topk」变成「每 period 天换 100%」。
 
     建议配合 ``n_drop == topk`` 使用（整体重排）。
+
+    实测结论：它在 valid 段优于每日部分换仓，但在 6 窗口 × 3 seed 的样本外检验中
+    **全面更差** —— 每日部分换仓能持续收割排名动态，固定周期会丢掉中间机会。
+    保留它作为「成本不确定时的低换手备选」。
     """
 
     def __init__(self, *, period: int = 1, **kwargs: Any) -> None:
