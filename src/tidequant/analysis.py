@@ -68,6 +68,130 @@ def layered_returns(pred: pd.Series, forward: pd.Series, n_quantiles: int = 5) -
     return grouped.sort_index()
 
 
+def _cross_section_zscore(values: np.ndarray) -> np.ndarray:
+    """横截面标准化（去均值、除标准差）；标准差为 0 时返回全 0。"""
+    centered = values - values.mean()
+    std = centered.std()
+    if std == 0 or not np.isfinite(std):
+        return np.zeros_like(centered)
+    return centered / std
+
+
+def _corr(x: np.ndarray, y: np.ndarray) -> float:
+    if len(x) < 3:
+        return float("nan")
+    x_c, y_c = x - x.mean(), y - y.mean()
+    denom = np.sqrt((x_c**2).sum() * (y_c**2).sum())
+    if denom == 0 or not np.isfinite(denom):
+        return float("nan")
+    return float((x_c * y_c).sum() / denom)
+
+
+def _aligned_frame(signal: pd.Series, forward: pd.Series, styles: dict[str, pd.Series]) -> pd.DataFrame:
+    """把信号、前视收益与风格代理按索引对齐成一张表。
+
+    必须先对齐：qlib 的 model.predict 与 \`D.features\` 返回的行序/行数都可能不同，
+    直接按位置取行会静默算错。
+    """
+    signal_n = normalize_index(signal)
+    forward_n = normalize_index(forward)
+    columns = [signal_n.rename("signal"), forward_n.rename("forward")]
+    columns += [normalize_index(series).rename(name) for name, series in styles.items()]
+    frame = pd.concat(columns, axis=1, join="inner").dropna()
+    return frame.sort_index()
+
+
+def neutralize_signal(signal: pd.Series, styles: dict[str, pd.Series]) -> pd.Series:
+    """逐日把信号对风格代理做横截面回归，取残差（即“中性化后的 alpha”）。
+
+    风格代理与信号都做横截面 z-score；回归用最小二乘（不引入额外依赖）。
+    """
+    if not styles:
+        raise ValueError("至少需要一个风格代理")
+    frame = _aligned_frame(signal, signal, styles)
+    residual = pd.Series(index=frame.index, dtype=float)
+
+    for _date, group in frame.groupby(level="datetime"):
+        yz = _cross_section_zscore(group["signal"].to_numpy(dtype=float))
+        x = np.column_stack([_cross_section_zscore(group[name].to_numpy(dtype=float)) for name in styles])
+        beta, *_ = np.linalg.lstsq(x, yz, rcond=None)
+        residual.loc[group.index] = yz - x @ beta
+    return residual
+
+
+def style_analysis(
+    signal: pd.Series,
+    forward: pd.Series,
+    styles: dict[str, pd.Series],
+) -> dict[str, Any]:
+    """中性化检验：信号的预测力有多少来自风格暴露。
+
+    - ``ic_raw``：信号与前视收益的原始 IC
+    - ``ic_neutral``：信号对风格回归后的残差与前视收益的 IC
+    - ``ic_retention``：中性化后保留的预测力比例（1 = 完全独立于风格）
+    - ``style_ics``：每个风格代理自身的 IC
+    - ``signal_style_r2_mean``：信号被风格代理解释的平均比例
+    - ``style_r2_mean``：风格代理对前视收益横截面方差的平均解释度
+    """
+    if not styles:
+        raise ValueError("至少需要一个风格代理")
+    frame = _aligned_frame(signal, forward, styles)
+    style_names = list(styles)
+
+    ic_raw_list: list[float] = []
+    ic_neutral_list: list[float] = []
+    style_ic_list: dict[str, list[float]] = {name: [] for name in style_names}
+    r2_list: list[float] = []
+    signal_r2_list: list[float] = []
+
+    for _date, group in frame.groupby(level="datetime"):
+        if len(group) < 10:
+            continue
+        yz = _cross_section_zscore(group["forward"].to_numpy(dtype=float))
+        sz = _cross_section_zscore(group["signal"].to_numpy(dtype=float))
+        x = np.column_stack([_cross_section_zscore(group[name].to_numpy(dtype=float)) for name in style_names])
+
+        beta, *_ = np.linalg.lstsq(x, yz, rcond=None)
+        resid = yz - x @ beta
+        ss_total = float((yz**2).sum())
+        r2_list.append(1 - float((resid**2).sum()) / ss_total if ss_total > 0 else 0.0)
+
+        ic_raw_list.append(_corr(sz, yz))
+
+        # 中性化后的信号：信号对风格回归后的残差
+        beta_s, *_ = np.linalg.lstsq(x, sz, rcond=None)
+        s_resid = sz - x @ beta_s
+        ss_signal = float((sz**2).sum())
+        signal_r2_list.append(1 - float((s_resid**2).sum()) / ss_signal if ss_signal > 0 else 0.0)
+        # 残差退化时（信号完全被风格解释），相关性只是数值噪声 —— 直接记 0
+        if np.std(s_resid) < 1e-8 * max(np.std(sz), 1e-12):
+            ic_neutral_list.append(0.0)
+        else:
+            ic_neutral_list.append(_corr(s_resid, yz))
+
+        for index, name in enumerate(style_names):
+            style_ic_list[name].append(_corr(x[:, index], yz))
+
+    def _mean(values: list[float]) -> float | None:
+        arr = np.array([v for v in values if np.isfinite(v)], dtype=float)
+        return float(arr.mean()) if len(arr) else None
+
+    ic_raw = _mean(ic_raw_list)
+    ic_neutral = _mean(ic_neutral_list)
+    retention = None
+    if ic_raw is not None and ic_neutral is not None and abs(ic_raw) > 1e-12:
+        retention = abs(ic_neutral) / abs(ic_raw)
+    return {
+        "ic_raw": ic_raw,
+        "ic_neutral": ic_neutral,
+        "ic_retention": retention,
+        "style_ics": {name: _mean(values) for name, values in style_ic_list.items()},
+        "style_r2_mean": _mean(r2_list),
+        "signal_style_r2_mean": _mean(signal_r2_list),
+        "n_days": len(ic_raw_list),
+    }
+
+
 def quantile_group_stats(layers: pd.DataFrame) -> dict[str, Any]:
     """分层统计：各组均值、多空价差、单调性与胜率。"""
     if layers.empty:

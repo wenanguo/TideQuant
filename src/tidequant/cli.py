@@ -234,6 +234,41 @@ def layer_command(
     typer.echo(f"  价差为正天数占比: {stats['top_bottom_win_rate']:.3f}")
 
 
+@app.command(name="style")
+def style_command(
+    run_id: str = typer.Argument(..., help="已完成的 run_id（读它存档的预测值，不用重训）"),
+) -> None:
+    """中性化检验：信号的预测力有多少来自风格暴露。"""
+    from tidequant.analysis import style_analysis
+    from tidequant.dataset import fetch_forward_returns, fetch_style_factors
+    from tidequant.report import load_predictions
+    from tidequant.runs import run_root
+    from tidequant.runtime import ensure_dirs, init_qlib, resolve_provider_uri
+
+    run_dir = run_root() / run_id
+    if not (run_dir / "predictions.csv.gz").is_file():
+        raise typer.BadParameter(f"{run_id} 没有存档的预测值（predictions.csv.gz），无法做中性化检验")
+
+    cfg = load_config(run_dir / "config.yaml")
+    provider_uri = resolve_provider_uri(cfg.data)
+    dirs = ensure_dirs(run_root().parent)
+    init_qlib(provider_uri, dirs["cache"], cfg.data.region, cfg.data.kernels)
+
+    pred = load_predictions(run_dir)
+    forward = fetch_forward_returns(cfg, [1], "test")[1]
+    styles = fetch_style_factors(cfg, segment="test")
+    out = style_analysis(pred, forward, styles)
+
+    typer.echo(f"run_id: {run_id}   样本: {out['n_days']} 天")
+    typer.echo(f"  原始 IC:     {out['ic_raw']:+.4f}")
+    typer.echo(f"  中性化后 IC: {out['ic_neutral']:+.4f}")
+    typer.echo(f"  保留比例:    {out['ic_retention']:.3f}")
+    typer.echo(f"  信号被风格解释: {out['signal_style_r2_mean']:.3f}")
+    typer.echo(f"  风格对收益 R²: {out['style_r2_mean']:.3f}")
+    for name, value in out["style_ics"].items():
+        typer.echo(f"    {name:<12}IC {value:+.4f}")
+
+
 @app.command(name="decay")
 def decay_command(
     config: Path = typer.Argument(

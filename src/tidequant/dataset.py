@@ -67,6 +67,38 @@ def forward_return_expression(horizon: int) -> str:
     return f"Ref($close, -{1 + horizon})/Ref($close, -1) - 1"
 
 
+STYLE_EXPRESSIONS = {
+    # 本地数据没有市值/行业，只能用价量构造风格代理（只能近似，不能当作真实风格因子）
+    "size": "Mean($close*$volume, 20)",  # 规模代理：20 日均额
+    "volatility": "Std(Ref($close/Ref($close, 1)-1, 1), 20)",  # 波动率
+    "reversal": "Ref($close, 1)/Ref($close, 21) - 1",  # 反转：过去 20 日收益
+    "momentum": "Ref($close, 1)/Ref($close, 61) - 1",  # 动量：过去 60 日收益
+}
+
+
+def fetch_style_factors(
+    cfg: ExperimentConfig,
+    styles: dict[str, str] | None = None,
+    segment: str = "test",
+) -> dict[str, Any]:
+    """取各风格代理的截面值（默认用价量代理，见 ``STYLE_EXPRESSIONS``）。"""
+    from qlib.data import D
+
+    start, end = _segment_range(cfg, segment)
+    expressions = styles or STYLE_EXPRESSIONS
+    out: dict[str, Any] = {}
+    for name, expression in expressions.items():
+        df = D.features(
+            D.instruments(cfg.data.universe),
+            [expression],
+            start_time=start,
+            end_time=end,
+            freq="day",
+        )
+        out[name] = df[df.columns[0]]
+    return out
+
+
 def fetch_forward_returns(
     cfg: ExperimentConfig,
     horizons: list[int],

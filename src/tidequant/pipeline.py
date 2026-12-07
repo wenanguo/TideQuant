@@ -6,10 +6,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from tidequant.analysis import layered_returns, quantile_group_stats
+from tidequant.analysis import layered_returns, quantile_group_stats, style_analysis
 from tidequant.backtest import run_backtest
 from tidequant.config import ExperimentConfig
-from tidequant.dataset import build_dataset, build_handler, fetch_forward_returns, fetch_label
+from tidequant.dataset import (
+    build_dataset,
+    build_handler,
+    fetch_forward_returns,
+    fetch_label,
+    fetch_style_factors,
+)
 from tidequant.evaluate import ic_by_horizon, ic_series, portfolio_metrics, signal_metrics
 from tidequant.model import build_model
 from tidequant.report import build_summary, write_run_artifacts
@@ -123,6 +129,8 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
         decay = ic_by_horizon(pred, forward)
         layers = layered_returns(pred, forward[1], n_quantiles=5)
         layer_stats = quantile_group_stats(layers)
+        style_factors = fetch_style_factors(cfg, segment="test")
+        style_stats = style_analysis(pred, forward[1], style_factors)
 
     summary = build_summary(
         cfg,
@@ -133,6 +141,7 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
             "ic_decay": decay,
             "implied_holding_days": implied_holding_days(cfg),
             "layers": layer_stats,
+            "style": style_stats,
         },
     )
     write_run_artifacts(
