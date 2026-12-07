@@ -125,6 +125,26 @@ def recompute_summary(summary: dict, report_normal: pd.DataFrame) -> dict:
     return updated
 
 
+def write_predictions(run_dir_path: Path, predictions: pd.Series) -> Path:
+    """落盘预测值（datetime, instrument, pred）。
+
+    有了它就能在**不重训**的前提下做分层分析、中性化检验等二次分析。
+    """
+    target = Path(run_dir_path) / "predictions.csv.gz"
+    frame = predictions.rename("pred").reset_index()
+    frame["datetime"] = pd.to_datetime(frame["datetime"])
+    frame.to_csv(target, index=False, encoding="utf-8", compression="gzip")
+    return target
+
+
+def load_predictions(run_dir_path: Path) -> pd.Series:
+    """读取落盘的预测值（datetime 需还原为时间类型，否则无法与行情数据对齐）。"""
+    frame = pd.read_csv(Path(run_dir_path) / "predictions.csv.gz")
+    frame["datetime"] = pd.to_datetime(frame["datetime"])
+    frame = frame.set_index(["instrument", "datetime"]).sort_index()
+    return frame["pred"]
+
+
 def write_run_artifacts(
     run_dir_path: Path,
     summary: dict[str, Any],
@@ -132,6 +152,7 @@ def write_run_artifacts(
     report_normal: pd.DataFrame,
     positions: pd.DataFrame,
     ic: pd.Series,
+    predictions: pd.Series | None = None,
 ) -> None:
     """把一次运行的全部产物写入 run 目录。"""
     target = Path(run_dir_path)
@@ -149,6 +170,9 @@ def write_run_artifacts(
     positions.to_csv(target / "positions.csv", index=False, encoding="utf-8")
     _plot_equity(report_normal, target / "equity.png")
     _plot_ic(ic, target / "ic.png")
+
+    if predictions is not None:
+        write_predictions(target, predictions)
 
     # 派生产物：自包含的 HTML 报告（summary.json 仍是权威结果）
     from tidequant.html_report import write_run_report

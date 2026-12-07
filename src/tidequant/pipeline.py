@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from tidequant.analysis import layered_returns, quantile_group_stats
 from tidequant.backtest import run_backtest
 from tidequant.config import ExperimentConfig
 from tidequant.dataset import build_dataset, build_handler, fetch_forward_returns, fetch_label
@@ -120,13 +121,19 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
         portfolio = portfolio_metrics(backtest_result.report_normal)
         forward = fetch_forward_returns(cfg, IC_DECAY_HORIZONS, "test")
         decay = ic_by_horizon(pred, forward)
+        layers = layered_returns(pred, forward[1], n_quantiles=5)
+        layer_stats = quantile_group_stats(layers)
 
     summary = build_summary(
         cfg,
         run_id,
         portfolio,
         signal,
-        extra={"ic_decay": decay, "implied_holding_days": implied_holding_days(cfg)},
+        extra={
+            "ic_decay": decay,
+            "implied_holding_days": implied_holding_days(cfg),
+            "layers": layer_stats,
+        },
     )
     write_run_artifacts(
         target_dir,
@@ -135,6 +142,7 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
         backtest_result.report_normal,
         backtest_result.positions,
         ic,
+        predictions=pred,
     )
     append_index(summary, root)
     from tidequant.html_report import write_index
