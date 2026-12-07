@@ -53,8 +53,9 @@ def select_sells_buys(
     held: list[str],
     topk: int,
     buffer: int = 0,
+    n_drop: int | None = None,
 ) -> tuple[list[str], list[str]]:
-    """按排名缓冲决定卖什么、买什么。
+    """按排名缓冲 + 每日卖出上限决定卖什么、买什么。
 
     参数
     ----
@@ -62,19 +63,28 @@ def select_sells_buys(
     held : 当前持仓
     topk : 目标持仓数
     buffer : 排名缓冲带 —— 持仓排名跌出 ``topk + buffer`` 才卖
+    n_drop : 每日最多卖出的数量（None = 不限）。**必须有上限**：
+        否则一旦触发就卖掉全部带外持仓，换手反而失控。
 
     返回
     ----
-    (卖出列表, 买入列表)，买入数等于卖出数，且不会买入仍在持仓的标的。
+    (卖出列表, 买入列表)，买入数 = 卖出数 + 建仓补足到 topk 的部分，
+    且不会买入仍在持仓的标的。
     """
     rank_of = {code: index + 1 for index, code in enumerate(ranked)}
     band = topk + buffer
     held_set = set(held)
 
-    sell = [code for code in held if rank_of.get(code, band + 1) > band]
+    # 跌出缓冲带的持仓（按排名从差到好排序）
+    out_of_band = [code for code in held if rank_of.get(code, band + 1) > band]
+    out_of_band.sort(key=lambda code: rank_of.get(code, band + 1), reverse=True)
+    sell = out_of_band if n_drop is None else out_of_band[: max(0, n_drop)]
+
     remaining = held_set - set(sell)
     candidates = [code for code in ranked if code not in remaining]
-    buy = candidates[: len(sell)]
+    # 买入数：替换卖出的 + 把持仓补足到 topk（空仓时就是建仓）
+    buy_count = len(sell) + max(0, topk - len(held))
+    buy = candidates[:buy_count]
     return sell, buy
 
 
@@ -86,6 +96,7 @@ class BufferedTopkStrategy(BaseSignalStrategy):
         *,
         topk: int,
         buffer: int = 0,
+        n_drop: int | None = None,
         hold_thresh: int = 1,
         forbid_all_trade_at_limit: bool = True,
         **kwargs: Any,
@@ -95,8 +106,11 @@ class BufferedTopkStrategy(BaseSignalStrategy):
             raise ValueError(f"topk 必须 >= 1，收到 {topk}")
         if buffer < 0:
             raise ValueError(f"buffer 必须 >= 0，收到 {buffer}")
+        if n_drop is not None and n_drop < 0:
+            raise ValueError(f"n_drop 必须 >= 0，收到 {n_drop}")
         self.topk = int(topk)
         self.buffer = int(buffer)
+        self.n_drop = None if n_drop is None else int(n_drop)
         self.hold_thresh = int(hold_thresh)
         self.forbid_all_trade_at_limit = forbid_all_trade_at_limit
 
@@ -115,7 +129,9 @@ class BufferedTopkStrategy(BaseSignalStrategy):
         cash = current_temp.get_cash()
         current_stock_list = current_temp.get_stock_list()
         ranked = list(pred_score.sort_values(ascending=False).index)
-        sell, buy = select_sells_buys(ranked, list(current_stock_list), self.topk, self.buffer)
+        sell, buy = select_sells_buys(
+            ranked, list(current_stock_list), self.topk, self.buffer, self.n_drop
+        )
 
         sell_order_list = []
         buy_order_list = []
