@@ -171,6 +171,31 @@ def _layers_section(summary: dict) -> str:
     )
 
 
+def _style_section(summary: dict) -> str:
+    """中性化检验区块：信号的预测力有多少来自风格暴露。"""
+    stats = summary.get("style") or {}
+    if not stats or stats.get("ic_raw") is None:
+        return ""
+    rows = "".join(
+        f"<tr><td>{_esc(name)}</td><td class='num'>{_fmt(value, 4)}</td></tr>"
+        for name, value in (stats.get("style_ics") or {}).items()
+    )
+    return (
+        "<h2>中性化检验</h2>"
+        "<p class='note'>把信号对风格代理（规模/波动率/反转/动量，均为价量代理）做逐日横截面回归，"
+        "看残差还剩多少预测力。若残差 IC 接近 0，说明信号只是风格暴露的代理。</p>"
+        f"<table><thead><tr><th>项</th><th class='num'>值</th></tr></thead><tbody>"
+        f"<tr><td>原始 IC</td><td class='num'>{_fmt(stats.get('ic_raw'), 4)}</td></tr>"
+        f"<tr><td>中性化后 IC</td><td class='num'>{_fmt(stats.get('ic_neutral'), 4)}</td></tr>"
+        f"<tr><td>保留比例</td><td class='num'>{_fmt(stats.get('ic_retention'), 3)}</td></tr>"
+        f"<tr><td>信号被风格解释的比例</td><td class='num'>{_fmt(stats.get('signal_style_r2_mean'), 3)}</td></tr>"
+        f"<tr><td>风格对收益的解释度 R²</td><td class='num'>{_fmt(stats.get('style_r2_mean'), 3)}</td></tr>"
+        f"</tbody></table>"
+        f"<h3>各风格自身的 IC</h3>"
+        f"<table><thead><tr><th>风格</th><th class='num'>IC</th></tr></thead><tbody>{rows}</tbody></table>"
+    )
+
+
 def _holding_note(summary: dict) -> str:
     """一句话说明当前配置隐含的平均持有期。"""
     days = summary.get("implied_holding_days")
@@ -343,6 +368,8 @@ def render_run_report(run_dir: Path) -> str:
 {_ic_decay_table(summary.get("ic_decay", {}))}
 
 {_layers_section(summary)}
+
+{_style_section(summary)}
 
 <details>
 <summary>配置明细</summary>
