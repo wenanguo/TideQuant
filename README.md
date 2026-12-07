@@ -395,6 +395,7 @@ uv run tq report          # 给历史 run 补生成 HTML 报告 + 重建索引�
 | `tq decay [config]` | IC 衰减分析（信号该拿多久） | `--horizons` `--override` |
 | `tq layer <run_id>` | 分层检验（信号是否单调可分层） | `--quantiles` |
 | `tq style <run_id>` | 中性化检验（alpha 是否只是风格代理） | — |
+| `tq attribute <run_id>` | 换手归因（收益拆成 市场/alpha/成本） | — |
 | `tq sweep <config>` | 参数扫描（valid 段） | `--override` |
 | `tq compare` | 多 run 横向对比 | `--runs id1,id2` |
 | `tq list` | 列出历史运行 | — |
@@ -450,7 +451,7 @@ src/tidequant/
   evaluate.py       IC / ICIR / 风险指标（信号层为纯函数，不依赖 qlib）
   report.py         summary.json / CSV / PNG 落盘
   html_report.py    HTML 报告（详情页 / 索引页 / 扫描页 / 对比页），零新增依赖
-  analysis.py       分层检验（quantile 分组收益与单调性）+ 中性化检验（风格暴露）
+  analysis.py       分层检验 + 中性化检验 + 换手归因
   sweep.py          策略参数扫描（训练一次，扫描多组组合）
   pipeline.py       端到端编排（含 IC 衰减、隐含持有期）
   robustness.py     稳健性检验（walk-forward 窗口生成、逐窗口训练、汇总统计）
@@ -500,7 +501,38 @@ uv run ruff format --check .
 
 ---
 
+## 换手归因：收益到底赚的是什么钱
+
+```bash
+uv run tq attribute <run_id>        # 读组合日报，不用重训
+```
+
+每次 `tq run` 也会把归因写进 `summary.json` 并渲染到报告页。
+
+当前基线（test 段 2017–2020，topk=20/n_drop=5）：
+
+| 项 | 年化 |
+|---|---|
+| 毛收益（成本前） | +26.59% |
+| 交易成本拖累 | **-11.62%** |
+| **净收益** | **+14.97%** |
+| 其中：市场暴露（beta 1.05） | +11.05% |
+| **其中：选股 alpha（净残差）** | **+3.91%** |
+
+日均换手 46.1%，**成本占毛收益 43.7%**。
+
+**这是整个项目最重要的一个数字**：26.6% 的毛收益里，约 1/3 是市场暴露（beta 1.05）、
+43.7% 被交易成本吃掉，**真正的选股 alpha 只有约 3.9%/年** —— 而 5bp/15bp 的成本
+假设本身还是乐观的。
+
+---
+
 ## 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | **新人上手指南**：环境、5 分钟跑通、命令速查、结果怎么读 |
+| [docs/METHODOLOGY.md](docs/METHODOLOGY.md) | **完整方法论**：口径、纪律、每个检验的原理与已知边界 |
 
 设计文档（`docs/superpowers/specs/`）与实施计划（`docs/superpowers/plans/`）：
 

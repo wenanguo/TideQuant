@@ -269,6 +269,36 @@ def style_command(
         typer.echo(f"    {name:<12}IC {value:+.4f}")
 
 
+@app.command(name="attribute")
+def attribute_command(
+    run_id: str = typer.Argument(..., help="已完成的 run_id（读它的组合日报）"),
+) -> None:
+    """换手归因：收益拆成 市场暴露 / 选股 alpha / 交易成本。"""
+    import pandas as pd
+
+    from tidequant.analysis import turnover_attribution
+    from tidequant.runs import run_root
+
+    run_dir = run_root() / run_id
+    report_path = run_dir / "report_normal.csv"
+    if not report_path.is_file():
+        raise typer.BadParameter(f"{run_id} 没有 report_normal.csv，无法做归因")
+    frame = pd.read_csv(report_path, index_col=0, parse_dates=True)
+    out = turnover_attribution(frame)
+
+    typer.echo(f"run_id: {run_id}   样本: {out.get('n_days', 0)} 天")
+    typer.echo(f"  毛收益（成本前）: {out['gross_annualized']:+.2%}")
+    typer.echo(f"  交易成本拖累:     {-abs(out['cost_drag_annualized']):+.2%}")
+    typer.echo(f"  净收益:           {out['net_annualized']:+.2%}")
+    if out.get("market_contribution_annualized") is not None:
+        typer.echo(f"    市场暴露(beta {out['beta']:.2f}): {out['market_contribution_annualized']:+.2%}")
+        typer.echo(f"    选股 alpha:               {out['selection_contribution_annualized']:+.2%}")
+    typer.echo(f"  日均换手:         {out['avg_daily_turnover']:.1%}")
+    typer.echo(f"  成本占毛收益:     {out['cost_share_of_gross']:.1%}")
+    if out.get("extra_cost_headroom") is not None:
+        typer.echo(f"  额外成本余量:     {out['extra_cost_headroom']:.4f}（在当前假设之上还能多付多少，买卖合计）")
+
+
 @app.command(name="decay")
 def decay_command(
     config: Path = typer.Argument(

@@ -90,7 +90,7 @@ def _corr(x: np.ndarray, y: np.ndarray) -> float:
 def _aligned_frame(signal: pd.Series, forward: pd.Series, styles: dict[str, pd.Series]) -> pd.DataFrame:
     """把信号、前视收益与风格代理按索引对齐成一张表。
 
-    必须先对齐：qlib 的 model.predict 与 \`D.features\` 返回的行序/行数都可能不同，
+    必须先对齐：qlib 的 model.predict 与 D.features 返回的行序/行数都可能不同，
     直接按位置取行会静默算错。
     """
     signal_n = normalize_index(signal)
@@ -190,6 +190,83 @@ def style_analysis(
         "signal_style_r2_mean": _mean(signal_r2_list),
         "n_days": len(ic_raw_list),
     }
+
+
+def turnover_attribution(report_normal: pd.DataFrame, periods: int = 252) -> dict[str, Any]:
+    """换手归因：把收益拆成「市场暴露 / 选股 alpha / 交易成本」三块。
+
+    - **市场暴露**：对基准做回归得到的 beta × 基准年均收益
+    - **选股 alpha**：扣除 beta 之后的残差年均（与市场无关的部分）
+    - **交易成本**：毛收益与净收益之差（qlib 的 ``return`` 列是成本前口径，
+      账户净值 ``account`` 是含成本的真值）
+
+    另外给出「额外成本余量」：在当前成本假设**之上**，还能承受多少额外的
+    单边买入+卖出合计成本，净 alpha（相对基准）才会归零 —— 它直接告诉你
+    这个策略还有多少成本缓冲。
+    """
+    if report_normal is None or report_normal.empty:
+        return {}
+
+    account = report_normal["account"].astype(float)
+    net_returns = account.pct_change().dropna()
+    gross_returns = report_normal["return"].astype(float).reindex(net_returns.index)
+    gross_returns = gross_returns.dropna()
+    net_returns = net_returns.reindex(gross_returns.index).dropna()
+
+    gross_annualized = float(gross_returns.mean() * periods)
+    net_annualized = float(net_returns.mean() * periods)
+    cost_drag = gross_annualized - net_annualized
+
+    avg_turnover = None
+    if "turnover" in report_normal.columns:
+        avg_turnover = float(report_normal["turnover"].astype(float).mean())
+
+    market_contribution = None
+    selection_contribution = None
+    beta = None
+    alpha_daily = None
+    if "bench" in report_normal.columns:
+        bench = report_normal["bench"].astype(float).reindex(net_returns.index).dropna()
+        joined = pd.DataFrame({"net": net_returns, "bench": bench}).dropna()
+        if len(joined) > 30:
+            x = joined["bench"].to_numpy(dtype=float)
+            y = joined["net"].to_numpy(dtype=float)
+            beta, alpha_daily = _ols_slope_intercept(x, y)
+            market_contribution = float(beta * x.mean() * periods)
+            selection_contribution = float(alpha_daily * periods)
+
+    breakeven = None
+    if selection_contribution is not None and avg_turnover:
+        per_year_turnover = avg_turnover * periods
+        if per_year_turnover > 0:
+            breakeven = float(selection_contribution / per_year_turnover)
+
+    cost_share = float(cost_drag / gross_annualized) if gross_annualized else None
+
+    return {
+        "gross_annualized": gross_annualized,
+        "net_annualized": net_annualized,
+        "cost_drag_annualized": float(cost_drag),
+        "market_contribution_annualized": market_contribution,
+        "selection_contribution_annualized": selection_contribution,
+        "beta": beta,
+        "alpha_daily": alpha_daily,
+        "avg_daily_turnover": avg_turnover,
+        "cost_share_of_gross": cost_share,
+        "extra_cost_headroom": breakeven,
+        "n_days": int(len(net_returns)),
+    }
+
+
+def _ols_slope_intercept(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """最小二乘斜率与截距（不引入额外依赖）。"""
+    x_mean, y_mean = x.mean(), y.mean()
+    denom = float(((x - x_mean) ** 2).sum())
+    if denom == 0:
+        return 0.0, float(y_mean)
+    slope = float(((x - x_mean) * (y - y_mean)).sum() / denom)
+    intercept = float(y_mean - slope * x_mean)
+    return slope, intercept
 
 
 def quantile_group_stats(layers: pd.DataFrame) -> dict[str, Any]:

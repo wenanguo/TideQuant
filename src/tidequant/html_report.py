@@ -196,6 +196,35 @@ def _style_section(summary: dict) -> str:
     )
 
 
+def _attribution_section(summary: dict) -> str:
+    """换手归因区块：收益拆成 市场暴露 / 选股 alpha / 交易成本。"""
+    stats = summary.get("attribution") or {}
+    if not stats or stats.get("gross_annualized") is None:
+        return ""
+    rows = [
+        ("毛收益（成本前）", stats.get("gross_annualized")),
+        ("交易成本拖累", -abs(stats.get("cost_drag_annualized") or 0.0)),
+        ("净收益（实际拿到）", stats.get("net_annualized")),
+        ("其中：市场暴露（beta 贡献）", stats.get("market_contribution_annualized")),
+        ("其中：选股 alpha（净残差）", stats.get("selection_contribution_annualized")),
+    ]
+    body = "".join(f"<tr><td>{_esc(label)}</td><td class='num'>{_fmt(value)}</td></tr>" for label, value in rows)
+    beta = stats.get("beta")
+    breakeven = stats.get("extra_cost_headroom")
+    return (
+        "<h2>换手归因</h2>"
+        "<p class='note'>把收益拆成「市场暴露 / 选股 alpha / 交易成本」三块。"
+        "额外成本余量 = 在当前成本假设之上，还能多付多少成本（买卖合计）才会让净 alpha 归零。</p>"
+        f"<table><thead><tr><th>项</th><th class='num'>年化</th></tr></thead><tbody>{body}</tbody></table>"
+        "<p class='note'>"
+        f"beta {_fmt(beta, 3)}"
+        f" · 日均换手 {_fmt(stats.get('avg_daily_turnover'), 3)}"
+        f" · 成本占毛收益 {_fmt(stats.get('cost_share_of_gross'), 3)}"
+        f" · 额外成本余量 {_fmt(breakeven, 4)}"
+        "</p>"
+    )
+
+
 def _holding_note(summary: dict) -> str:
     """一句话说明当前配置隐含的平均持有期。"""
     days = summary.get("implied_holding_days")
@@ -370,6 +399,8 @@ def render_run_report(run_dir: Path) -> str:
 {_layers_section(summary)}
 
 {_style_section(summary)}
+
+{_attribution_section(summary)}
 
 <details>
 <summary>配置明细</summary>
