@@ -201,6 +201,39 @@ def robust_command(
     typer.echo(f"  年化>0 比例: {result.summary.get('win_rate_annualized')}")
 
 
+@app.command(name="layer")
+def layer_command(
+    run_id: str = typer.Argument(..., help="已完成的 run_id（读它存档的预测值，不用重训）"),
+    quantiles: int = typer.Option(5, "--quantiles", help="分组数"),
+) -> None:
+    """分层检验：用已存档的预测值看信号是否单调可分层。"""
+    from tidequant.analysis import layered_returns, quantile_group_stats
+    from tidequant.dataset import fetch_forward_returns
+    from tidequant.report import load_predictions
+    from tidequant.runs import run_root
+    from tidequant.runtime import ensure_dirs, init_qlib, resolve_provider_uri
+
+    run_dir = run_root() / run_id
+    if not (run_dir / "predictions.csv.gz").is_file():
+        raise typer.BadParameter(f"{run_id} 没有存档的预测值（predictions.csv.gz），无法做分层分析")
+
+    cfg = load_config(run_dir / "config.yaml")
+    provider_uri = resolve_provider_uri(cfg.data)
+    dirs = ensure_dirs(run_root().parent)
+    init_qlib(provider_uri, dirs["cache"], cfg.data.region, cfg.data.kernels)
+    pred = load_predictions(run_dir)
+    forward = fetch_forward_returns(cfg, [1], "test")[1]
+    layers = layered_returns(pred, forward, n_quantiles=quantiles)
+    stats = quantile_group_stats(layers)
+
+    typer.echo(f"run_id: {run_id}   样本: {stats['n_days']} 天   分组: {quantiles}")
+    for name, value in stats["group_means"].items():
+        typer.echo(f"  {name}: {value:.5f}")
+    typer.echo(f"  多空价差(Q{max(1, quantiles)}-Q1) 均值: {stats['spread_mean']:.5f}")
+    typer.echo(f"  单调天数占比: {stats['monotonicity']:.3f}")
+    typer.echo(f"  价差为正天数占比: {stats['top_bottom_win_rate']:.3f}")
+
+
 @app.command(name="decay")
 def decay_command(
     config: Path = typer.Argument(

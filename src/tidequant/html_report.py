@@ -145,6 +145,32 @@ def _ic_decay_chart(decay: dict) -> str | None:
     return "data:image/png;base64," + _base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
+def _layers_section(summary: dict) -> str:
+    """分层收益区块：各组平均收益、多空价差、单调性。"""
+    stats = summary.get("layers") or {}
+    if not stats or not stats.get("group_means"):
+        return ""
+    group_means = stats["group_means"]
+    rows = "".join(
+        f"<tr><td>{_esc(name)}</td><td class='num'>{_fmt(value, 5)}</td></tr>" for name, value in group_means.items()
+    )
+    spread = stats.get("spread_mean")
+    monotonicity = stats.get("monotonicity")
+    win_rate = stats.get("top_bottom_win_rate")
+    return (
+        "<h2>分层检验</h2>"
+        "<p class='note'>按预测值逐日分组（Q1 最低 → Q5 最高），看各组平均前视收益是否单调。"
+        "单调说明信号是真实排序信号；不单调说明预测力集中在个别标的或时段。</p>"
+        f"<table><thead><tr><th>分组</th><th class='num'>平均前视收益</th></tr></thead><tbody>{rows}</tbody></table>"
+        "<p class='note'>"
+        f"多空价差（Q5-Q1）均值 {_fmt(spread, 5)}"
+        f" · 单调天数占比 {_fmt(monotonicity, 3)}"
+        f" · 价差为正的天数占比 {_fmt(win_rate, 3)}"
+        f" · 样本 {stats.get('n_days', 0)} 天"
+        "</p>"
+    )
+
+
 def _holding_note(summary: dict) -> str:
     """一句话说明当前配置隐含的平均持有期。"""
     days = summary.get("implied_holding_days")
@@ -315,6 +341,8 @@ def render_run_report(run_dir: Path) -> str:
 {_holding_note(summary)}</p>
 {_figure(_ic_decay_chart(summary.get("ic_decay", {})), "IC Decay")}
 {_ic_decay_table(summary.get("ic_decay", {}))}
+
+{_layers_section(summary)}
 
 <details>
 <summary>配置明细</summary>
