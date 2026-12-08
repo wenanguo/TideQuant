@@ -57,12 +57,8 @@ def fetch_command(
     start: str = typer.Option(None, "--start", help="起始日期 YYYY-MM-DD"),
     end: str = typer.Option(None, "--end", help="结束日期 YYYY-MM-DD（默认今天）"),
     symbols: str = typer.Option(None, "--symbols", help="只抓指定标的（逗号分隔）"),
-    constituents: str = typer.Option(
-        "", "--constituents", help="同时抓这些指数的成分股，如 000300,000905,000903"
-    ),
-    universe: str = typer.Option(
-        "", "--universe", help="从 qlib 目录里的指数成分文件取标的（csi300,csi500,csi100）"
-    ),
+    constituents: str = typer.Option("", "--constituents", help="同时抓这些指数的成分股，如 000300,000905,000903"),
+    universe: str = typer.Option("", "--universe", help="从 qlib 目录里的指数成分文件取标的（csi300,csi500,csi100）"),
     benchmark: str = typer.Option("SH000300", "--benchmark", help="同时抓基准指数"),
     limit: int = typer.Option(0, "--limit", help="最多抓多少只（0 = 不限），用于试跑"),
     resume: bool = typer.Option(True, "--resume/--no-resume", help="跳过已覆盖的标的（断点续跑）"),
@@ -163,6 +159,12 @@ def sync_command(
     for item in result.errors:
         typer.echo(f"  ✗ {item}")
     if not dry_run:
+        # 数据变了 → 缓存里的旧条目必须清掉（qlib 缓存键不含数据指纹，会返回过期数据）
+        from tidequant.runtime import clear_dataset_cache
+
+        cache_root = Path.cwd() / ".tidequant" / "cache"
+        if clear_dataset_cache(cache_root):
+            typer.echo("已清空 qlib 数据集缓存（底层数据已变更，旧缓存会返回过期数据）")
         manifest = dump_manifest(
             target / "tidequant_sync_manifest.json",
             {

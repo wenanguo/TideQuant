@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -200,3 +201,22 @@ def check_environment(provider_uri: Path) -> list[CheckResult]:
         results.append(CheckResult(name="标的数量", ok=False, detail=str(all_instruments)))
 
     return results
+
+
+def dataset_cache_dir(cache_dir: Path) -> Path:
+    """qlib 数据集缓存目录（init_qlib 里配置的 local_cache_path）。"""
+    return Path(cache_dir) / "qlib_cache"
+
+
+def clear_dataset_cache(cache_dir: Path) -> bool:
+    """清空 qlib 数据集缓存。
+
+    **数据（.bin）一旦被更新，缓存里的旧条目必须清掉** ——
+    qlib 的缓存键是（标的, 字段, 起止日期, 频率），不含数据内容指纹，
+    所以改了底层 .bin 之后缓存会继续返回**旧数据**（表现为查询新日期区间返回空）。
+    """
+    target = dataset_cache_dir(cache_dir)
+    if not target.is_dir():
+        return False
+    shutil.rmtree(target, ignore_errors=True)
+    return True

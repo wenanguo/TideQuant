@@ -238,6 +238,26 @@ class AkshareProvider(Provider):
         # 1.20+ 的新浪接口要求带交易所前缀（sh600000 / sz000001 / bj920000）
         if not raw.startswith(("sh", "sz", "bj")):
             raw = ("sh" if symbol.upper().startswith("SH") else "sz") + raw[2:]
+
+        if _is_index(symbol):
+            # 指数没有复权，走指数专用接口
+            frame = ak.index_zh_daily_sina(symbol=raw)
+            if frame is None or frame.empty:
+                return pd.DataFrame(columns=BAR_COLUMNS)
+            out = pd.DataFrame(
+                {
+                    "date": frame["date"].astype(str),
+                    "open": frame["open"].astype(float),
+                    "high": frame["high"].astype(float),
+                    "low": frame["low"].astype(float),
+                    "close": frame["close"].astype(float),
+                    "volume": frame["volume"].astype(float),
+                    "factor": 1.0,
+                }
+            )
+            out = out[(out["date"] >= start) & (out["date"] <= end)]
+            return out[BAR_COLUMNS]
+
         frame = ak.stock_zh_a_hist_sina(
             symbol=raw,
             period="daily",
@@ -348,3 +368,9 @@ def get_provider(name: str, **kwargs: Any) -> Provider:
 def list_providers() -> list[Provider]:
     """列出所有 provider 实例（用于 `tq data sources`）。"""
     return [cls() for cls in PROVIDERS.values()]
+
+
+def _is_index(symbol: str) -> bool:
+    """判断是否为指数代码（沪深 000xxx / 399xxx / 中证 950xxx 等）。"""
+    code = symbol.upper().replace("SH", "").replace("SZ", "").replace("BJ", "")
+    return code.startswith(("000", "399", "395", "950"))
