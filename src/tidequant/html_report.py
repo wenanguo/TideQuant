@@ -225,6 +225,91 @@ def _attribution_section(summary: dict) -> str:
     )
 
 
+def _nested_section_rows(summary: dict) -> str:
+    """嵌套搜索：每个窗口选了什么、test 段表现如何。"""
+    selection = summary.get("selection") or {}
+    rows_data = selection.get("selected") or []
+    windows = summary.get("windows") or []
+    spans = {w.get("window_index"): w.get("window", {}) for w in windows}
+
+    rows = []
+    for item in rows_data:
+        index = item.get("window_index")
+        window = spans.get(index, {})
+        valid = item.get("valid") or {}
+        test = item.get("test") or {}
+        rows.append(
+            f"<tr><td>W{index}</td>"
+            f"<td>{_esc(' ~ '.join(window.get('test', [])))}</td>"
+            f"<td>{_esc(json.dumps(item.get('params'), ensure_ascii=False))}</td>"
+            f"<td class='num'>{_fmt(valid.get('information_ratio'), 3)}</td>"
+            f"<td class='num'>{_fmt(test.get('annualized_return'))}</td>"
+            f"<td class='num'>{_fmt(test.get('information_ratio'), 3)}</td></tr>"
+        )
+    return "".join(rows)
+
+
+def render_nested_report(summary: dict) -> str:
+    """渲染嵌套搜索报告页。"""
+    selection = summary.get("selection") or {}
+    metric = summary.get("metric", "information_ratio")
+    top = selection.get("top_choice")
+    frequency = selection.get("top_choice_frequency")
+
+    cards = _cards(
+        [
+            ("窗口内选参 → test 均值", selection.get("selected_test_mean")),
+            ("test 最差", selection.get("selected_test_min")),
+            ("test 最好", selection.get("selected_test_max")),
+            ("test 胜率", selection.get("selected_test_win_rate")),
+            ("最高频选择", json.dumps(top, ensure_ascii=False) if top else None),
+            ("选择稳定性", frequency),
+        ]
+    )
+    table = (
+        "<table><thead><tr><th>窗口</th><th>test 区间</th><th>选中的参数</th>"
+        f"<th class='num'>valid IR</th><th class='num'>test 年化</th><th class='num'>test IR</th></tr></thead>"
+        f"<tbody>{_nested_section_rows(summary)}</tbody></table>"
+    )
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{_esc(summary.get("experiment", "nested"))} · 嵌套参数搜索</title>
+<style>{STYLE}</style>
+</head>
+<body>
+<h1>嵌套参数搜索 · {_esc(summary.get("experiment", ""))}</h1>
+<div class="meta">
+  <code>{_esc(summary.get("nested_id", ""))}</code>
+  <br>每个 walk-forward 窗口<b>内部</b>用 valid 段选参、再用 test 段评估 ·
+  窗口数 {_esc(summary.get("n_windows", 0))} · 排序指标 {_esc(metric)}
+</div>
+<p class="note">这是本项目里唯一不受「valid 段选参不可信」影响的评估方式：
+参数在每个窗口内部选，评估始终落在该窗口的 test 段。</p>
+
+<h2>汇总</h2>
+{cards}
+
+<h2>逐窗口</h2>
+{table}
+
+<p class="note">机器可读结果见同目录 <code>summary.json</code>。</p>
+</body>
+</html>
+"""
+
+
+def write_nested_report(nested_dir: Path, summary: dict) -> Path:
+    """写出嵌套搜索报告页 ``nested.html``。"""
+    nested_dir = Path(nested_dir)
+    nested_dir.mkdir(parents=True, exist_ok=True)
+    target = nested_dir / "nested.html"
+    target.write_text(render_nested_report(summary), encoding="utf-8")
+    return target
+
+
 def _holding_note(summary: dict) -> str:
     """一句话说明当前配置隐含的平均持有期。"""
     days = summary.get("implied_holding_days")
