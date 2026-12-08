@@ -20,6 +20,10 @@ dependencies = [
 [project.scripts]
 tq = "tidequant.cli:main"
 
+[project.optional-dependencies]
+# 数据更新模块的渠道依赖（uv sync --extra data 安装）
+data = ["baostock>=0.8.8", "akshare>=1.16"]
+
 [dependency-groups]
 dev = ["pytest", "pytest-timeout", "ruff"]
 
@@ -45,3 +49,4 @@ select = ["E", "F", "I", "UP", "B"]
 [tool.ruff.lint.per-file-ignores]
 # typer 的参数默认值必须写成函数调用，这是框架的惯用写法
 "src/tidequant/cli.py" = ["B008"]
+"src/tidequant/data/cli.py" = ["B008"]

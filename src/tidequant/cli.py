@@ -384,6 +384,10 @@ def list_runs_command() -> None:
 
 
 def main() -> None:
+    from tidequant.data.cli import register as register_data
+
+    register_data(app)
+
     # Windows 控制台默认是 GBK，中文输出会乱码；统一按 UTF-8 输出。
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)

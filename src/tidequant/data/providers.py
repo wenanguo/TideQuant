@@ -1,0 +1,321 @@
+"""具体的数据渠道实现。
+
+- **Baostock**（默认）：免注册免 token；``query_daily_history_k_AStock`` 可按日取全市场，
+  天然适合增量；``query_history_k_data_plus`` 取单只长历史。
+- **AKShare**（备选）：``stock_zh_a_hist_sina`` 取单只日线（新浪源比东财线稳）。
+- **Tushare**（需 token）：只做可用性检测与申请指引，抓取需 2000 积分拿复权因子。
+
+抓取一律**串行 + 小延迟**：上游（尤其东财）对并发敏感，批量并发会被限流封禁。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pandas as pd
+
+from tidequant.data.base import BAR_COLUMNS, Provider, ProviderError
+
+
+class BaostockProvider(Provider):
+    """Baostock 渠道（默认）。"""
+
+    name = "baostock"
+    description = "免费、免注册；按日可取全市场，适合增量更新"
+    requires = ["pip:baostock"]
+
+    def __init__(self, delay: float = 0.3) -> None:
+        super().__init__(delay)
+        self._logged_in = False
+
+    # -- 登录 -------------------------------------------------------------
+    def _login(self) -> None:
+        if self._logged_in:
+            return
+        try:
+            import baostock as bs
+        except ImportError as exc:  # pragma: no cover - 取决于环境
+            raise ProviderError("缺少 baostock（pip install baostock）") from exc
+        result = bs.login()
+        if result.error_code != "0":
+            raise ProviderError(f"baostock 登录失败: {result.error_msg}")
+        self._logged_in = True
+
+    # -- 数据 -------------------------------------------------------------
+    def trading_calendar(self, start: str, end: str) -> list[str]:
+        self._login()
+        import baostock as bs
+
+        self._sleep()
+        rs = bs.query_trade_dates(start_date=start, end_date=end)
+        if rs.error_code != "0":
+            raise ProviderError(f"baostock 日历查询失败: {rs.error_msg}")
+        days = []
+        while rs.next():
+            row = rs.get_row_data()
+            if row[1] == "1":  # is_trading_day
+                days.append(row[0])
+        return days
+
+    def instruments(self) -> list[str]:
+        self._login()
+        import baostock as bs
+
+        self._sleep()
+        rs = bs.query_all_stock(day="2020-01-02")
+        if rs.error_code != "0":
+            raise ProviderError(f"baostock 标的查询失败: {rs.error_msg}")
+        symbols = []
+        while rs.next():
+            row = rs.get_row_data()
+            code = row[1]
+            if code.startswith(("sh.", "sz.")):
+                symbols.append(self._normalize_symbol(code[3:]))
+        return sorted(set(symbols))
+
+    def daily_bars(self, symbol: str, start: str, end: str) -> pd.DataFrame:
+        """取单只标的的**后复权**日线（后复权的历史价格不随新数据改变）。"""
+        self._login()
+        import baostock as bs
+
+        code = symbol.lower().replace("sh", "sh.").replace("sz", "sz.").replace("bj", "bj.")
+        fields = "date,open,high,low,close,volume"
+        self._sleep()
+        rs = bs.query_history_k_data_plus(
+            code,
+            fields,
+            start_date=start.replace("-", ""),
+            end_date=end.replace("-", ""),
+            frequency="d",
+            adjustflag="1",  # 1 = 后复权
+        )
+        if rs.error_code != "0":
+            raise ProviderError(f"baostock 行情查询失败({symbol}): {rs.error_msg}")
+        rows = []
+        while rs.next():
+            row = rs.get_row_data()
+            if not row[0]:
+                continue
+            rows.append(
+                {
+                    "date": row[0],
+                    "open": self._to_float(row[1]),
+                    "high": self._to_float(row[2]),
+                    "low": self._to_float(row[3]),
+                    "close": self._to_float(row[4]),
+                    "volume": self._to_float(row[5]),
+                }
+            )
+        frame = pd.DataFrame(rows, columns=["date", "open", "high", "low", "close", "volume"])
+        if frame.empty:
+            return pd.DataFrame(columns=BAR_COLUMNS)
+
+        # 复权因子 = 后复权价 / 不复权价（用 baostock 的复权因子接口）
+        factors = self._adjust_factors(code, start, end)
+        frame["factor"] = frame["date"].map(factors)
+        frame["factor"] = frame["factor"].fillna(1.0)
+        return frame[BAR_COLUMNS]
+
+    def _adjust_factors(self, code: str, start: str, end: str) -> dict[str, float]:
+        """复权因子（后复权价 / 不复权价）。"""
+        import baostock as bs
+
+        self._sleep()
+        rs = bs.query_adjust_factor(
+            code=code,
+            start_date=start.replace("-", ""),
+            end_date=end.replace("-", ""),
+        )
+        if rs.error_code != "0":
+            return {}
+        out: dict[str, float] = {}
+        while rs.next():
+            row = rs.get_row_data()
+            try:
+                fore = float(row[4])
+                back = float(row[5])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if back:
+                out[row[0]] = fore / back
+        return out
+
+    def daily_market(self, date: str) -> pd.DataFrame:
+        """取**某一天全市场**的日线（增量更新的主力接口）。"""
+        self._login()
+        import baostock as bs
+
+        self._sleep()
+        rs = bs.query_daily_history_k_AStock(code=date)  # noqa: F841 - 兼容不同版本签名
+        if rs is None:
+            return pd.DataFrame(columns=BAR_COLUMNS)
+        rows = []
+        while rs.next():
+            row = rs.get_row_data()
+            if not row[0]:
+                continue
+            rows.append(
+                {
+                    "symbol": self._normalize_symbol(str(row[1])[2:]),
+                    "date": row[0],
+                    "open": self._to_float(row[2]),
+                    "high": self._to_float(row[3]),
+                    "low": self._to_float(row[4]),
+                    "close": self._to_float(row[5]),
+                    "volume": self._to_float(row[6]),
+                }
+            )
+        return pd.DataFrame(rows)
+
+
+class AkshareProvider(Provider):
+    """AKShare 渠道（备选）：覆盖广，但抓网页、易被上游限流。"""
+
+    name = "akshare"
+    description = "免费、免 token；覆盖最广（行业/财务/宏观），但并发批量会被限流"
+    requires = ["pip:akshare"]
+
+    def trading_calendar(self, start: str, end: str) -> list[str]:
+        try:
+            import akshare as ak
+        except ImportError as exc:  # pragma: no cover
+            raise ProviderError("缺少 akshare（pip install akshare）") from exc
+        # 1.20.45 起 tool_trade_date_hist_sina 改名为 calendar_trade_date_hist_sina
+        getter = getattr(ak, "calendar_trade_date_hist_sina", None) or getattr(ak, "tool_trade_date_hist_sina", None)
+        if getter is None:
+            raise ProviderError("akshare 未提供交易日历接口")
+        frame = getter()
+        if frame is None or frame.empty:
+            raise ProviderError("akshare 交易日历为空")
+        column = "trade_date" if "trade_date" in frame.columns else frame.columns[0]
+        days = [str(d) for d in frame[column].astype(str)]
+        return [d for d in days if start <= d <= end]
+
+    def instruments(self) -> list[str]:
+        try:
+            import akshare as ak
+        except ImportError as exc:  # pragma: no cover
+            raise ProviderError("缺少 akshare（pip install akshare）") from exc
+        frame = ak.stock_info_a_code_name()
+        return sorted({self._normalize_symbol(str(code)) for code in frame["code"]})
+
+    def daily_bars(self, symbol: str, start: str, end: str) -> pd.DataFrame:
+        try:
+            import akshare as ak
+        except ImportError as exc:  # pragma: no cover
+            raise ProviderError("缺少 akshare（pip install akshare）") from exc
+        self._sleep()
+        raw = symbol.lower()
+        # 1.20+ 的新浪接口要求带交易所前缀（sh600000 / sz000001 / bj920000）
+        if not raw.startswith(("sh", "sz", "bj")):
+            raw = ("sh" if symbol.upper().startswith("SH") else "sz") + raw[2:]
+        frame = ak.stock_zh_a_hist_sina(
+            symbol=raw,
+            period="daily",
+            start_date=start.replace("-", ""),
+            end_date=end.replace("-", ""),
+            adjust="hfq",  # 后复权：历史价格不随新数据改变
+        )
+        if frame is None or frame.empty:
+            return pd.DataFrame(columns=BAR_COLUMNS)
+        out = pd.DataFrame(
+            {
+                "date": frame["date"].astype(str),
+                "open": frame["open"].astype(float),
+                "high": frame["high"].astype(float),
+                "low": frame["low"].astype(float),
+                "close": frame["close"].astype(float),
+                "volume": frame["volume"].astype(float),
+            }
+        )
+        # 复权因子 = 后复权价 / 不复权价；需再取一次不复权序列
+        raw_frame = ak.stock_zh_a_hist_sina(
+            symbol=raw,
+            period="daily",
+            start_date=start.replace("-", ""),
+            end_date=end.replace("-", ""),
+            adjust="",
+        )
+        if raw_frame is not None and not raw_frame.empty:
+            base = raw_frame.set_index(raw_frame["date"].astype(str))["close"].astype(float)
+            denominator = out["date"].map(base)
+            out["factor"] = (out["close"] / denominator).where(denominator > 0, 1.0)
+        else:
+            out["factor"] = 1.0
+        return out[BAR_COLUMNS]
+
+
+class TushareProvider(Provider):
+    """Tushare Pro 渠道（需 token + 积分）。"""
+
+    name = "tushare"
+    description = "需注册 token；复权因子需 2000 积分，批量按交易日切片最省心"
+    requires = ["pip:tushare", "env:TUSHARE_TOKEN"]
+
+    def trading_calendar(self, start: str, end: str) -> list[str]:
+        frame = self._pro().trade_cal(exchange="SSE", start_date=start.replace("-", ""), end_date=end.replace("-", ""))
+        return [str(d) for d in frame["cal_date"][frame["is_open"] == 1]]
+
+    def instruments(self) -> list[str]:
+        frame = self._pro().stock_basic(exchange="", list_status="L", fields="ts_code")
+        return sorted(self._normalize_symbol(str(code)) for code in frame["ts_code"])
+
+    def daily_bars(self, symbol: str, start: str, end: str) -> pd.DataFrame:
+        pro = self._pro()
+        code = symbol.lower()
+        daily = pro.daily(ts_code=code, start_date=start.replace("-", ""), end_date=end.replace("-", ""))
+        if daily is None or daily.empty:
+            return pd.DataFrame(columns=BAR_COLUMNS)
+        adj = pro.adj_factor(ts_code=code, start_date=start.replace("-", ""), end_date=end.replace("-", ""))
+        factors = (
+            dict(zip(adj["trade_date"].astype(str), adj["adj_factor"].astype(float), strict=True))
+            if adj is not None
+            else {}
+        )
+        daily = daily.sort_values("trade_date")
+        out = pd.DataFrame(
+            {
+                "date": daily["trade_date"].astype(str),
+                "open": daily["open"].astype(float),
+                "high": daily["high"].astype(float),
+                "low": daily["low"].astype(float),
+                "close": daily["close"].astype(float),
+                "volume": daily["vol"].astype(float),
+                "factor": daily["trade_date"].astype(str).map(factors).fillna(1.0),
+            }
+        )
+        return out[BAR_COLUMNS]
+
+    def _pro(self) -> Any:
+        import os
+
+        try:
+            import tushare as ts
+        except ImportError as exc:  # pragma: no cover
+            raise ProviderError("缺少 tushare（pip install tushare）") from exc
+        token = os.environ.get("TUSHARE_TOKEN")
+        if not token:
+            raise ProviderError("缺少环境变量 TUSHARE_TOKEN")
+        ts.set_token(token)
+        return ts.pro_api()
+
+
+PROVIDERS = {
+    "baostock": BaostockProvider,
+    "akshare": AkshareProvider,
+    "tushare": TushareProvider,
+}
+
+DEFAULT_PROVIDER = "baostock"
+
+
+def get_provider(name: str, **kwargs: Any) -> Provider:
+    """按名字取 provider 实例。"""
+    if name not in PROVIDERS:
+        raise ProviderError(f"未知渠道: {name}（可用: {', '.join(PROVIDERS)}）")
+    return PROVIDERS[name](**kwargs)
+
+
+def list_providers() -> list[Provider]:
+    """列出所有 provider 实例（用于 `tq data sources`）。"""
+    return [cls() for cls in PROVIDERS.values()]
