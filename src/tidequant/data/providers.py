@@ -73,6 +73,21 @@ class BaostockProvider(Provider):
                 symbols.append(self._normalize_symbol(code[3:]))
         return sorted(set(symbols))
 
+    def index_constituents(self, index_code: str) -> list[str]:
+        self._login()
+        import baostock as bs
+
+        self._sleep()
+        rs = bs.query_hs300_stocks()
+        if rs.error_code != "0":
+            return []
+        out = []
+        while rs.next():
+            row = rs.get_row_data()
+            if row[1]:
+                out.append(self._normalize_symbol(row[1]))
+        return sorted(set(out))
+
     def daily_bars(self, symbol: str, start: str, end: str) -> pd.DataFrame:
         """取单只标的的**后复权**日线（后复权的历史价格不随新数据改变）。"""
         self._login()
@@ -199,6 +214,20 @@ class AkshareProvider(Provider):
         frame = ak.stock_info_a_code_name()
         return sorted({self._normalize_symbol(str(code)) for code in frame["code"]})
 
+    def index_constituents(self, index_code: str) -> list[str]:
+        try:
+            import akshare as ak
+        except ImportError as exc:  # pragma: no cover
+            raise ProviderError("缺少 akshare（pip install akshare）") from exc
+        self._sleep()
+        frame = ak.index_stock_cons_csindex(symbol=index_code)
+        if frame is None or frame.empty:
+            return []
+        column = next((c for c in ("成分券代码", "股票代码", "code") if c in frame.columns), None)
+        if column is None:
+            return []
+        return sorted({self._normalize_symbol(str(code)) for code in frame[column]})
+
     def daily_bars(self, symbol: str, start: str, end: str) -> pd.DataFrame:
         try:
             import akshare as ak
@@ -209,6 +238,26 @@ class AkshareProvider(Provider):
         # 1.20+ 的新浪接口要求带交易所前缀（sh600000 / sz000001 / bj920000）
         if not raw.startswith(("sh", "sz", "bj")):
             raw = ("sh" if symbol.upper().startswith("SH") else "sz") + raw[2:]
+
+        if _is_index(symbol):
+            # 指数没有复权，走指数专用接口
+            frame = ak.index_zh_daily_sina(symbol=raw)
+            if frame is None or frame.empty:
+                return pd.DataFrame(columns=BAR_COLUMNS)
+            out = pd.DataFrame(
+                {
+                    "date": frame["date"].astype(str),
+                    "open": frame["open"].astype(float),
+                    "high": frame["high"].astype(float),
+                    "low": frame["low"].astype(float),
+                    "close": frame["close"].astype(float),
+                    "volume": frame["volume"].astype(float),
+                    "factor": 1.0,
+                }
+            )
+            out = out[(out["date"] >= start) & (out["date"] <= end)]
+            return out[BAR_COLUMNS]
+
         frame = ak.stock_zh_a_hist_sina(
             symbol=raw,
             period="daily",
@@ -319,3 +368,9 @@ def get_provider(name: str, **kwargs: Any) -> Provider:
 def list_providers() -> list[Provider]:
     """列出所有 provider 实例（用于 `tq data sources`）。"""
     return [cls() for cls in PROVIDERS.values()]
+
+
+def _is_index(symbol: str) -> bool:
+    """判断是否为指数代码（沪深 000xxx / 399xxx / 中证 950xxx 等）。"""
+    code = symbol.upper().replace("SH", "").replace("SZ", "").replace("BJ", "")
+    return code.startswith(("000", "399", "395", "950"))

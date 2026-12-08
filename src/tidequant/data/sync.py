@@ -91,9 +91,13 @@ def read_instruments(provider_dir: Path) -> dict[str, tuple[str, str]]:
     return out
 
 
-def write_instruments(provider_dir: Path, instruments: dict[str, tuple[str, str]]) -> Path:
-    """写标的表。"""
-    path = Path(provider_dir) / "instruments" / "all.txt"
+def write_instruments(
+    provider_dir: Path,
+    instruments: dict[str, tuple[str, str]],
+    name: str = "all.txt",
+) -> Path:
+    """写标的表（``name`` 默认写 all.txt，可写 csi300.txt 等指数成分文件）。"""
+    path = Path(provider_dir) / "instruments" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [f"{symbol}\t{start}\t{end}" for symbol, (start, end) in sorted(instruments.items())]
     path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
@@ -265,6 +269,7 @@ def sync_provider(
     if not dry_run:
         write_calendar(provider_dir, merged_calendar)
         write_instruments(provider_dir, instruments)
+        _update_universe_files(provider_dir, instruments, provider, base)
     result.calendar_added = len(appendable)
     return result
 
@@ -300,10 +305,13 @@ def verify_provider(provider_dir: Path, sample: int = 5) -> dict:
         if head is None:
             issues.append(f"{symbol}: 文件头异常")
             continue
-        expected = 0
-        if start in index:
-            expected = index[end] - index[start] + 1 if end in index else len(values)
-        if expected and len(values) != expected:
+        # 行数**不能超过**日历区间内的交易日数（停牌会让它更少，不是错）
+        if start in index and end in index:
+            span = index[end] - index[start] + 1
+            if len(values) > span:
+                bad_rows += 1
+        # 末行不能越过日历末尾
+        if head + len(values) - 1 > len(calendar) - 1:
             bad_rows += 1
         factor_path = field_path(provider_dir, symbol, "factor")
         if factor_path.is_file():
@@ -331,3 +339,46 @@ def dump_manifest(path: Path, payload: dict) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
     return path
+
+
+UNIVERSE_INDEX_MAP = {
+    "csi300": "000300",
+    "csi500": "000905",
+    "csi100": "000903",
+}
+
+
+def _update_universe_files(
+    provider_dir: Path,
+    instruments: dict[str, tuple[str, str]],
+    provider: str,
+    base: Path | None = None,
+) -> list[str]:
+    """更新指数成分文件（csi300.txt 等）。
+
+    两件事：
+    1. 已有成分的**结束日期**延长到该标的数据的最后一天（否则 qlib 不会把新日期
+       算进该指数的区间）；
+    2. 把当前成分股里**尚未收录**的标的补进去（起始日期 = 它在 all.txt 里的起点）。
+
+    成分股清单来自原始层的 ``constituents/<index>.txt``（由 fetch 阶段写入）。
+    """
+    from tidequant.data.raw_store import read_constituents
+
+    updated: list[str] = []
+    for universe, index_code in UNIVERSE_INDEX_MAP.items():
+        path = Path(provider_dir) / "instruments" / f"{universe}.txt"
+        if not path.is_file():
+            continue
+        entries = read_instruments(path)
+        for symbol, (start, end) in list(entries.items()):
+            if symbol in instruments:
+                new_end = max(end, instruments[symbol][1])
+                if new_end != end:
+                    entries[symbol] = (start, new_end)
+        for symbol in read_constituents(provider, index_code, base):
+            if symbol in instruments and symbol not in entries:
+                entries[symbol] = instruments[symbol]
+        write_instruments(provider_dir, entries, name=f"{universe}.txt")
+        updated.append(str(path))
+    return updated

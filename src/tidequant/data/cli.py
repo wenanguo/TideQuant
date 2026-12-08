@@ -7,7 +7,12 @@ from pathlib import Path
 import typer
 
 from tidequant.data.providers import DEFAULT_PROVIDER, get_provider, list_providers
-from tidequant.data.raw_store import append_market_slice, list_symbols, write_bars
+from tidequant.data.raw_store import (
+    already_covered,
+    list_symbols,
+    write_bars,
+    write_constituents,
+)
 from tidequant.data.status import check_provider, default_provider_dir, summarize
 from tidequant.data.sync import dump_manifest, sync_provider, verify_provider
 
@@ -51,8 +56,13 @@ def fetch_command(
     provider: str = typer.Option(DEFAULT_PROVIDER, "--provider", help="数据渠道"),
     start: str = typer.Option(None, "--start", help="起始日期 YYYY-MM-DD"),
     end: str = typer.Option(None, "--end", help="结束日期 YYYY-MM-DD（默认今天）"),
-    symbols: str = typer.Option(None, "--symbols", help="只抓指定标的（逗号分隔），默认全市场"),
+    symbols: str = typer.Option(None, "--symbols", help="只抓指定标的（逗号分隔）"),
+    constituents: str = typer.Option("", "--constituents", help="同时抓这些指数的成分股，如 000300,000905,000903"),
+    universe: str = typer.Option("", "--universe", help="从 qlib 目录里的指数成分文件取标的（csi300,csi500,csi100）"),
+    benchmark: str = typer.Option("SH000300", "--benchmark", help="同时抓基准指数"),
     limit: int = typer.Option(0, "--limit", help="最多抓多少只（0 = 不限），用于试跑"),
+    resume: bool = typer.Option(True, "--resume/--no-resume", help="跳过已覆盖的标的（断点续跑）"),
+    delay: float = typer.Option(0.3, "--delay", help="每次请求之间的间隔秒数（防限流）"),
 ) -> None:
     """抓取数据到本地原始层（不碰 qlib 目录）。"""
     from datetime import datetime
@@ -61,45 +71,71 @@ def fetch_command(
     ok, reason = impl.available()
     if not ok:
         raise typer.BadParameter(f"渠道 {provider} 不可用：{reason}")
+    impl.delay = delay
 
     end = end or datetime.now().strftime("%Y-%m-%d")
     start = start or "2020-09-26"
 
+    # 1) 指数成分股（写入原始层，sync 时用来更新 csi300.txt 等）
+    for index_code in [c.strip() for c in constituents.split(",") if c.strip()]:
+        members = impl.index_constituents(index_code)
+        if members:
+            write_constituents(provider, index_code, members)
+            typer.echo(f"  指数 {index_code}: {len(members)} 只成分股")
+
+    # 2) 目标标的清单
+    target: list[str] = []
     if symbols:
-        target_list = [impl._normalize_symbol(s) for s in symbols.split(",") if s.strip()]
-        for symbol in target_list:
-            frame = impl.daily_bars(symbol, start, end)
-            if frame.empty:
-                typer.echo(f"  {symbol}: 无数据")
-                continue
-            write_bars(provider, symbol, frame)
-            typer.echo(f"  {symbol}: {len(frame)} 行")
-        return
+        target = [impl._normalize_symbol(s) for s in symbols.split(",") if s.strip()]
+    else:
+        if universe:
+            target.extend(_symbols_from_universe(universe))
+        if benchmark:
+            target.append(impl._normalize_symbol(benchmark))
+        target = list(dict.fromkeys(target))
 
-    # 全市场：优先用「按日取全市场」的接口（增量友好）
-    market = getattr(impl, "daily_market", None)
-    if market is None:
-        typer.echo("该渠道没有按日全市场接口，改用逐只抓取（慢）")
-        all_symbols = impl.instruments()
-        if limit:
-            all_symbols = all_symbols[:limit]
-        for index, symbol in enumerate(all_symbols, 1):
-            frame = impl.daily_bars(symbol, start, end)
-            if not frame.empty:
-                write_bars(provider, symbol, frame)
-            if index % 50 == 0:
-                typer.echo(f"  已处理 {index}/{len(all_symbols)}")
-        return
+    if not target:
+        # 没有指定范围 → 全市场（慢）
+        typer.echo("未指定标的范围，改为抓取全市场（逐只请求，可能需要数小时；可随时中断并用 --resume 续跑）")
+        target = impl.instruments()
+    if limit:
+        target = target[:limit]
 
-    days = impl.trading_calendar(start, end)
-    typer.echo(f"{provider}: {len(days)} 个交易日待抓取")
-    written = 0
-    for index, day in enumerate(days, 1):
-        slice_frame = market(day)
-        written += append_market_slice(provider, slice_frame)
-        if index % 10 == 0 or index == len(days):
-            typer.echo(f"  {index}/{len(days)} 天，累计写入 {written} 个标的")
-    typer.echo(f"完成：原始层 {len(list_symbols(provider))} 个标的")
+    typer.echo(f"待抓取 {len(target)} 只标的，区间 {start} ~ {end}")
+    done = skipped = failed = 0
+    for index, symbol in enumerate(target, 1):
+        if resume and already_covered(provider, symbol, start, end):
+            skipped += 1
+            continue
+        try:
+            frame = impl.daily_bars(symbol, start, end)
+        except Exception as exc:  # noqa: BLE001 - 单只失败不应中断整轮
+            failed += 1
+            typer.echo(f"  ! {symbol} 失败: {exc}")
+            continue
+        if frame.empty:
+            skipped += 1
+            continue
+        write_bars(provider, symbol, frame)
+        done += 1
+        if index % 20 == 0 or index == len(target):
+            typer.echo(f"  {index}/{len(target)}：新抓 {done}，跳过 {skipped}，失败 {failed}")
+    typer.echo(f"完成：新抓 {done}，跳过 {skipped}，失败 {failed}；原始层共 {len(list_symbols(provider))} 只")
+
+
+def _symbols_from_universe(universe: str) -> list[str]:
+    """从 qlib 数据目录的指数成分文件里取标的。"""
+    from tidequant.data.status import default_provider_dir
+
+    out: list[str] = []
+    for name in [u.strip() for u in universe.split(",") if u.strip()]:
+        path = default_provider_dir() / "instruments" / f"{name}.txt"
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                out.append(line.split("\t")[0].upper())
+    return out
 
 
 @data_app.command("sync")
@@ -123,6 +159,12 @@ def sync_command(
     for item in result.errors:
         typer.echo(f"  ✗ {item}")
     if not dry_run:
+        # 数据变了 → 缓存里的旧条目必须清掉（qlib 缓存键不含数据指纹，会返回过期数据）
+        from tidequant.runtime import clear_dataset_cache
+
+        cache_root = Path.cwd() / ".tidequant" / "cache"
+        if clear_dataset_cache(cache_root):
+            typer.echo("已清空 qlib 数据集缓存（底层数据已变更，旧缓存会返回过期数据）")
         manifest = dump_manifest(
             target / "tidequant_sync_manifest.json",
             {
