@@ -299,6 +299,33 @@ def attribute_command(
         typer.echo(f"  额外成本余量:     {out['extra_cost_headroom']:.4f}（在当前假设之上还能多付多少，买卖合计）")
 
 
+@app.command(name="nested")
+def nested_command(
+    config: Path = typer.Argument(
+        Path("configs/baseline_lightgbm.yaml"), exists=True, readable=True, help="实验配置文件 (YAML)"
+    ),
+    override: list[str] | None = typer.Option(None, "--override", help="覆盖配置项"),
+) -> None:
+    """嵌套参数搜索：每个窗口内部用 valid 选参、test 评估。"""
+    from tidequant.nested import run_nested_search
+
+    cfg = load_config(config, list(override or []))
+    result = run_nested_search(cfg, config_path=Path(config))
+    selection = result.summary.get("selection") or {}
+    typer.echo(f"nested_id: {result.nested_id}")
+    typer.echo(f"产物目录: {result.nested_dir}")
+    for item in selection.get("selected", []):
+        typer.echo(
+            f"  W{item.get('window_index')}: 选中 {item.get('params')}"
+            f"  → test 年化 {((item.get('test') or {}).get('annualized_return')):+.2%}"
+            f"  IR {((item.get('test') or {}).get('information_ratio')):.2f}"
+        )
+    typer.echo(
+        f"  test 均值: {selection.get('selected_test_mean'):.4f}  最差: {selection.get('selected_test_min'):.4f}"
+    )
+    typer.echo(f"  选择稳定性: 最高频选择 {selection.get('top_choice')} 占比 {selection.get('top_choice_frequency')}")
+
+
 @app.command(name="decay")
 def decay_command(
     config: Path = typer.Argument(

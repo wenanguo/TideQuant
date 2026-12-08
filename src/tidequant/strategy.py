@@ -129,9 +129,7 @@ class BufferedTopkStrategy(BaseSignalStrategy):
         cash = current_temp.get_cash()
         current_stock_list = current_temp.get_stock_list()
         ranked = list(pred_score.sort_values(ascending=False).index)
-        sell, buy = select_sells_buys(
-            ranked, list(current_stock_list), self.topk, self.buffer, self.n_drop
-        )
+        sell, buy = select_sells_buys(ranked, list(current_stock_list), self.topk, self.buffer, self.n_drop)
 
         sell_order_list = []
         buy_order_list = []
