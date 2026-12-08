@@ -44,19 +44,31 @@ def test_run_backtest_raises_on_empty_result(monkeypatch, tmp_path):
 
 
 def test_backtest_time_range_excludes_untradable_last_day(tmp_path):
+    """数据最后一个交易日没有次日价格，回测区间必须回退到倒数第二个交易日。
+
+    用**日历的最后一天**构造（而不是写死日期），这样数据更新后测试依然成立。
+    """
     from tidequant.backtest import backtest_time_range
+    from tidequant.data.sync import read_calendar
     from tidequant.runtime import DEFAULT_PROVIDER_URI, init_qlib
 
     if not (DEFAULT_PROVIDER_URI / "calendars" / "day.txt").exists():
         pytest.skip("本机无 qlib cn_data")
     init_qlib(DEFAULT_PROVIDER_URI, tmp_path / "cache")
 
+    calendar = read_calendar(DEFAULT_PROVIDER_URI)
+    if not calendar:
+        pytest.skip("本机无日历")
+    last_day = calendar[-1]
+
     cfg = load_config("configs/baseline_lightgbm.yaml")
+    # 取一段以最后一天结尾的区间（单日区间在数据末尾本就无效）
+    begin = (pd.Timestamp(last_day) - pd.Timedelta(days=10)).strftime("%Y-%m-%d")
+    cfg.segments.test = [begin, last_day]
     start, end = backtest_time_range(cfg)
-    assert start == "2017-01-01"
-    # 数据最后一个交易日（2020-09-25）没有次日价格，无法成交，
-    # 因此回测区间必须回退到倒数第二个交易日。
-    assert end < "2020-09-25"
+    assert start == begin
+    # 最后一天无法成交（没有次日价格）→ 必须回退
+    assert end < last_day
 
 
 def test_backtest_time_range_keeps_last_day_when_next_day_exists(tmp_path):

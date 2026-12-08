@@ -607,6 +607,49 @@ uv run ruff format --check .
 
 ---
 
+## 数据更新：把数据补到最新
+
+`tq data` 命令组负责把数据补到最新（数据已更新到 **2026-12-08**，6444 个交易日）：
+
+```bash
+uv sync --extra data              # 安装数据渠道依赖（baostock / akshare）
+uv run tq data status              # 体检：覆盖区间、标的数、落后多少天
+uv run tq data sources --probe     # 列出渠道并实测连通性
+uv run tq data fetch --provider akshare --start 2020-09-26 \\
+    --universe csi300 --constituents 000300 --benchmark SH000300   # 抓取 → 原始层（可 --resume 续跑）
+uv run tq data sync --yes          # 原始层 → 增量写回 qlib .bin（自动备份）
+uv run tq data verify              # 校验日历、行数、factor
+```
+
+**三层分离**：`fetch` 只写原始层（`~/.qlib/tidequant_raw/`），**不碰** qlib 目录；
+`sync` 才写入且需 `--yes`，写前自动备份被改动的文件（`.bak-<时间戳>`）。
+
+**渠道**（2026 现状）：
+
+| 渠道 | 前置条件 | 特点 | 本机实测 |
+|---|---|---|---|
+| Baostock（默认） | pip，免注册免 token | 按日取全市场，最适合增量 | **端口 10030 不通** ❌ |
+| AKShare | pip，免 token | 覆盖广；东财线并发会被限流 | ✓ 可用（需带 `sh600000` 前缀） |
+| Tushare Pro | token + 积分（复权因子需 2000 分） | 批量按交易日切片最省心 | 未安装 |
+
+**两个必须知道的限制**：
+1. **复权口径**：默认用**后复权**（历史价格不随新数据改变）→ 增量追加安全。若要用前复权
+   （历史会变），必须走 `tq data rebase --full` 全量重建。
+2. **日历只能追加**：qlib 的 bin 按日历行索引定位，日历中间插入日期会让所有 bin 错位。
+   落在日历中段、且不在日历里的日期会被跳过并告警。
+
+**数据已更新的实际验证**（2026-12-08）：
+- 抓取 678 只标的（csi300 历史成分 + 当前成分 + 基准），覆盖 2020-09-21 ~ 2026-12-08
+- 增量同步：**日历 4943 → 6444 天**，写入 99.6 万行，自动备份 4746 个文件
+- `csi300.txt` 等指数成分文件的结束日期同步延长（259 行里 221 行延到 2026-12-08）
+- 拼接处**无价格断层**：SH600000 从 7.70 平滑走到 7.41，日收益 -1.4%/-0.7%/-1.3% 均为正常波动
+- qlib 读出 1519 行、**0 个 NaN**、无异常跳变；`tq data verify` 通过
+
+扩展区间的样本外检验用 `configs/robust_extended.yaml`（walk-forward 从 6 个窗口延伸到 12 个，
+test 段覆盖 2014–2025）。
+
+详见 [docs/superpowers/specs/2026-12-08-data-update-design.md](docs/superpowers/specs/2026-12-08-data-update-design.md)。
+
 ## 换手归因：收益到底赚的是什么钱
 
 ```bash

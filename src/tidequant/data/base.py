@@ -68,6 +68,14 @@ class Provider(ABC):
     def daily_bars(self, symbol: str, start: str, end: str) -> pd.DataFrame:
         """返回单只标的的日线，列见 :data:`BAR_COLUMNS`。"""
 
+    def index_constituents(self, index_code: str) -> list[str]:
+        """返回指数当前成分股（qlib 风格代码）。
+
+        index_code 用中证指数代码：``000300`` 沪深300、``000905`` 中证500、
+        ``000903`` 中证100。不支持时返回空列表。
+        """
+        return []
+
     # -- 辅助 ------------------------------------------------------------
     def _sleep(self) -> None:
         if self.delay > 0:

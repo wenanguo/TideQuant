@@ -73,6 +73,21 @@ class BaostockProvider(Provider):
                 symbols.append(self._normalize_symbol(code[3:]))
         return sorted(set(symbols))
 
+    def index_constituents(self, index_code: str) -> list[str]:
+        self._login()
+        import baostock as bs
+
+        self._sleep()
+        rs = bs.query_hs300_stocks()
+        if rs.error_code != "0":
+            return []
+        out = []
+        while rs.next():
+            row = rs.get_row_data()
+            if row[1]:
+                out.append(self._normalize_symbol(row[1]))
+        return sorted(set(out))
+
     def daily_bars(self, symbol: str, start: str, end: str) -> pd.DataFrame:
         """取单只标的的**后复权**日线（后复权的历史价格不随新数据改变）。"""
         self._login()
@@ -198,6 +213,20 @@ class AkshareProvider(Provider):
             raise ProviderError("缺少 akshare（pip install akshare）") from exc
         frame = ak.stock_info_a_code_name()
         return sorted({self._normalize_symbol(str(code)) for code in frame["code"]})
+
+    def index_constituents(self, index_code: str) -> list[str]:
+        try:
+            import akshare as ak
+        except ImportError as exc:  # pragma: no cover
+            raise ProviderError("缺少 akshare（pip install akshare）") from exc
+        self._sleep()
+        frame = ak.index_stock_cons_csindex(symbol=index_code)
+        if frame is None or frame.empty:
+            return []
+        column = next((c for c in ("成分券代码", "股票代码", "code") if c in frame.columns), None)
+        if column is None:
+            return []
+        return sorted({self._normalize_symbol(str(code)) for code in frame[column]})
 
     def daily_bars(self, symbol: str, start: str, end: str) -> pd.DataFrame:
         try:

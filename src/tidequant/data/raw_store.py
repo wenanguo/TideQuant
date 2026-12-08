@@ -94,3 +94,33 @@ def coverage(provider: str, base: Path | None = None) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows, columns=["symbol", "start", "end", "days"])
+
+
+def constituents_path(provider: str, index_code: str, base: Path | None = None) -> Path:
+    """成分股清单文件。"""
+    return raw_root(provider, base) / "constituents" / f"{index_code}.txt"
+
+
+def write_constituents(provider: str, index_code: str, symbols: list[str], base: Path | None = None) -> Path:
+    """保存某指数的当前成分股。"""
+    path = constituents_path(provider, index_code, base)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(sorted(set(symbols))) + "\n", encoding="utf-8")
+    return path
+
+
+def read_constituents(provider: str, index_code: str, base: Path | None = None) -> list[str]:
+    """读取某指数的成分股清单。"""
+    path = constituents_path(provider, index_code, base)
+    if not path.is_file():
+        return []
+    return [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def already_covered(provider: str, symbol: str, start: str, end: str, base: Path | None = None) -> bool:
+    """该标的的原始数据是否已覆盖 [start, end]（用于断点续跑）。"""
+    frame = read_bars(provider, symbol, base)
+    if frame.empty:
+        return False
+    dates = frame["date"].astype(str)
+    return bool(dates.min() <= start and dates.max() >= end)
