@@ -496,6 +496,7 @@ uv run tq report          # 给历史 run 补生成 HTML 报告 + 重建索引�
 | `tq sweep [config]` | 策略参数扫描（默认 valid 段） | `--include-test` |
 | `tq robust [config]` | 多窗口 + 多 seed 样本外稳健性检验 | `--seeds` `--override` |
 | `tq decay [config]` | IC 衰减分析（信号该拿多久） | `--horizons` `--override` |
+| `tq data status/sources/fetch/sync/verify` | 数据体检 / 渠道 / 抓取 / 增量同步 / 校验 | 见「数据更新」一节 |
 | `tq layer <run_id>` | 分层检验（信号是否单调可分层） | `--quantiles` |
 | `tq style <run_id>` | 中性化检验（alpha 是否只是风格代理） | — |
 | `tq attribute <run_id>` | 换手归因（收益拆成 市场/alpha/成本） | — |
@@ -640,6 +641,7 @@ uv run tq attribute <run_id>        # 读组合日报，不用重训
 |---|---|
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | **新人上手指南**：环境、5 分钟跑通、命令速查、结果怎么读 |
 | [docs/METHODOLOGY.md](docs/METHODOLOGY.md) | **完整方法论**：口径、纪律、每个检验的原理与已知边界 |
+| [docs/superpowers/specs/2026-12-08-data-update-design.md](docs/superpowers/specs/2026-12-08-data-update-design.md) | **数据更新模块设计**：渠道调研、qlib 二进制格式、复权口径 |
 
 设计文档（`docs/superpowers/specs/`）与实施计划（`docs/superpowers/plans/`）：
 

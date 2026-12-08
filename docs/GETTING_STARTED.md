@@ -93,6 +93,22 @@ docs/               方法论文档、设计文档、实施计划
 
 ---
 
+## 3.5 数据更新（把数据补到最新）
+
+本机数据是 2020-09-25 的快照，落后约 6 年。
+
+```bash
+uv sync --extra data           # 安装 baostock / akshare
+uv run tq data status          # 体检：落后多少天
+uv run tq data sources --probe # 渠道 + 连通性实测
+uv run tq data fetch --provider akshare --start 2020-09-26
+uv run tq data sync --yes      # 增量写回 qlib（自动备份）
+uv run tq data verify
+```
+
+`fetch` 只写原始层（`~/.qlib/tidequant_raw/`），不动 qlib 目录；`sync` 才写且需 `--yes`。
+默认用**后复权**（历史价格不随新数据改变），增量安全。
+
 ## 4. 命令速查
 
 | 命令 | 干什么 | 什么时候用 |
@@ -108,6 +124,7 @@ docs/               方法论文档、设计文档、实施计划
 | `tq layer <run_id>` | 分层检验（信号是否单调可分层） | 检查信号质量 |
 | `tq style <run_id>` | 中性化检验（是否只是风格代理） | 排查 alpha 来源 |
 | `tq attribute <run_id>` | 换手归因（收益拆成 市场/alpha/成本） | 搞清楚在赚什么钱 |
+| `tq data ...` | 数据体检 / 抓取 / 增量同步 | 数据落后了 |
 
 带 `<run_id>` 的命令读存档的产物，**不重训**（秒级）。
 
