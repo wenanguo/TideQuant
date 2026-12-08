@@ -31,9 +31,9 @@ def test_attribution_splits_market_and_selection():
     assert out["beta"] == pytest.approx(1.0, abs=0.25)
     assert out["market_contribution_annualized"] > 0
     # 选股贡献是**净**残差（已扣成本）：(alpha - cost) × 252
-    assert out["selection_contribution_annualized"] == pytest.approx(0.0001 * 252, rel=0.15)
+    assert out["selection_contribution_annualized"] == pytest.approx(0.0001 * 238, rel=0.15)
     # 成本拖累 ≈ 成本日均 × 252
-    assert out["cost_drag_annualized"] == pytest.approx(0.0001 * 252, rel=0.15)
+    assert out["cost_drag_annualized"] == pytest.approx(0.0001 * 238, rel=0.15)
     # 三块相加 ≈ 毛收益
     total = (
         out["market_contribution_annualized"] + out["selection_contribution_annualized"] + out["cost_drag_annualized"]
@@ -51,6 +51,15 @@ def test_attribution_reports_cost_share_and_headroom():
     assert 0.0 < out["cost_share_of_gross"] < 1.0
     # 额外成本余量：当前假设之上还能多付多少成本，净 alpha 才归零
     assert out["extra_cost_headroom"] > 0
+
+
+def test_attribution_uses_qlib_annualization_factor():
+    """年化因子必须与 qlib risk_analysis 一致（238），否则与 summary.json 对不上。"""
+    frame = _report()
+    out = turnover_attribution(frame)
+    # 实现里与净收益对齐时会丢掉第一行（pct_change 的 NaN）
+    expected = frame["return"].iloc[1:].mean() * 238
+    assert out["gross_annualized"] == pytest.approx(expected, rel=1e-9)
 
 
 def test_attribution_reports_turnover():

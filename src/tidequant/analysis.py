@@ -192,8 +192,11 @@ def style_analysis(
     }
 
 
-def turnover_attribution(report_normal: pd.DataFrame, periods: int = 252) -> dict[str, Any]:
+def turnover_attribution(report_normal: pd.DataFrame, periods: int = 238) -> dict[str, Any]:
     """换手归因：把收益拆成「市场暴露 / 选股 alpha / 交易成本」三块。
+
+    年化按 ``periods`` 个交易日折算，默认 **238** —— 与 qlib ``risk_analysis`` 的
+    日频因子一致（用 252 会让归因与 ``summary.json`` 里的指标对不上）。
 
     - **市场暴露**：对基准做回归得到的 beta × 基准年均收益
     - **选股 alpha**：扣除 beta 之后的残差年均（与市场无关的部分）
