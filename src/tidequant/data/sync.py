@@ -120,6 +120,7 @@ def _anchor_scales(
     existing_close: np.ndarray,
     existing_factor: np.ndarray,
     existing_dates: list[str],
+    replace_covered: bool = False,
 ) -> tuple[float, float]:
     """算出把新段换算到已有历史口径所需的比例。
 
@@ -127,6 +128,16 @@ def _anchor_scales(
     （仅适用于该标的是全新的）。
     """
     index = {day: i for i, day in enumerate(existing_dates)}
+
+    # 「完全覆盖」：新数据涵盖了旧数据的全部区间 → 直接用**新数据自己的锚点**，
+    # 这样该标的的历史就完全来自新数据源（数据统一的关键）。
+    if replace_covered and existing_dates and existing_close.size:
+        new_start, new_end = dates[0], dates[-1]
+        old_start_day = existing_dates[0]
+        old_end_day = existing_dates[-1]
+        if new_start <= old_start_day and new_end >= old_end_day and close[0] and factor[0]:
+            return 1.0 / float(close[0]), 1.0 / float(factor[0])
+
     for day, close_value, factor_value in zip(dates, close, factor, strict=True):
         position = index.get(day)
         if position is None:
@@ -159,6 +170,7 @@ def sync_provider(
     provider_dir: Path,
     base: Path | None = None,
     dry_run: bool = False,
+    replace_covered: bool = False,
 ) -> SyncResult:
     """把原始层同步进 qlib 目录。
 
@@ -234,7 +246,15 @@ def sync_provider(
                 for i in range(existing_start, min(existing_start + len(existing_close), len(merged_calendar)))
             ]
 
-        k_close, k_factor = _anchor_scales(dates, close, factor, existing_close, existing_factor, existing_dates)
+        k_close, k_factor = _anchor_scales(
+            dates,
+            close,
+            factor,
+            existing_close,
+            existing_factor,
+            existing_dates,
+            replace_covered=replace_covered,
+        )
 
         values = {
             "open": frame["open"].astype(float).to_numpy() * k_close,

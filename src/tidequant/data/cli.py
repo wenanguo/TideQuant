@@ -144,13 +144,18 @@ def sync_command(
     provider_dir: Path = typer.Option(None, "--provider-dir", help="qlib 数据目录"),
     yes: bool = typer.Option(False, "--yes", help="确认写入（会先自动备份被改动的文件）"),
     dry_run: bool = typer.Option(False, "--dry-run", help="只统计不写"),
+    replace_covered: bool = typer.Option(
+        False,
+        "--replace-covered",
+        help="新数据完全覆盖旧数据时，用新数据自己的锚点重写（数据统一用）",
+    ),
 ) -> None:
     """把原始层增量同步进 qlib 二进制格式。"""
     target = Path(provider_dir) if provider_dir else default_provider_dir()
     if not yes and not dry_run:
         raise typer.BadParameter("写入 qlib 数据目录需要 --yes 确认（会先自动备份）")
 
-    result = sync_provider(provider, target, dry_run=dry_run)
+    result = sync_provider(provider, target, dry_run=dry_run, replace_covered=replace_covered)
     typer.echo(f"标的: {result.symbols}   写入行数: {result.rows_written}   日历新增: {result.calendar_added}")
     if result.backed_up:
         typer.echo(f"已备份 {len(result.backed_up)} 个文件（.bak-<时间戳>）")
