@@ -199,6 +199,20 @@ def verify_command(
             typer.echo(f"  ✗ {issue}")
 
 
+@data_app.command("audit")
+def audit_command(
+    baseline: Path = typer.Option(None, "--baseline", help="基准 qlib 数据目录"),
+    other: Path = typer.Option(None, "--other", help="待对比的 qlib 数据目录"),
+) -> None:
+    """对比两套数据集的日收益一致性（排查口径差异 / 写入错位）。"""
+    from tidequant.data.audit import audit_datasets, format_audit
+
+    base = Path(baseline) if baseline else default_provider_dir()
+    other_dir = Path(other) if other else base
+    result = audit_datasets(base, other_dir)
+    typer.echo(format_audit(result))
+
+
 @data_app.command("rebase")
 def rebase_command(
     provider: str = typer.Option(DEFAULT_PROVIDER, "--provider", help="数据渠道"),

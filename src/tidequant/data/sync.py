@@ -228,13 +228,39 @@ def sync_provider(
         if frame.empty:
             result.skipped.append(symbol)
             continue
+        frame = frame.sort_values("date")
         dates = frame["date"].tolist()
 
-        close = frame["close"].astype(float).to_numpy()
-        factor = frame["factor"].astype(float).to_numpy()
+        # ⚠ qlib 的 bin 是**按日历位置**存储的（日历上每个交易日都占一行，没交易则填 NaN）。
+        #   若按该标的的**实际交易日**逐行写入，一旦它某天停牌/缺数据，后续就全部**错位**。
+        #   因此这里按日历位置对齐，缺数据的日子填 NaN。
+        positions = [calendar_index[day] for day in dates]
+        start_pos = min(positions)
+        end_pos = max(positions)
+        length = end_pos - start_pos + 1
+
+        def _aligned(
+            values: np.ndarray, _length: int = length, _positions=positions, _start: int = start_pos
+        ) -> np.ndarray:
+            out = np.full(_length, np.nan, dtype="float64")
+            offsets = np.asarray(_positions, dtype=int) - _start
+            out[offsets] = values
+            return out
+
+        # 日期也按日历位置对齐（无数据的日子为空串）
+        dates_aligned = [""] * length
+        for day, pos in zip(dates, positions, strict=True):
+            dates_aligned[pos - start_pos] = day
+
+        close = _aligned(frame["close"].astype(float).to_numpy())
+        factor = _aligned(frame["factor"].astype(float).to_numpy())
         factor = np.where(np.isfinite(factor) & (factor != 0), factor, np.nan)
         if np.isnan(factor).all():
             factor = np.ones_like(close)
+        open_ = _aligned(frame["open"].astype(float).to_numpy())
+        high_ = _aligned(frame["high"].astype(float).to_numpy())
+        low_ = _aligned(frame["low"].astype(float).to_numpy())
+        volume_ = _aligned(frame["volume"].astype(float).to_numpy())
 
         # 已有历史（用于求锚点比例）
         existing_close_path = field_path(provider_dir, symbol, "close")
@@ -250,7 +276,7 @@ def sync_provider(
             ]
 
         k_close, k_factor = _anchor_scales(
-            dates,
+            dates_aligned,
             close,
             factor,
             existing_close,
@@ -264,14 +290,14 @@ def sync_provider(
         #   qlib_close[t]  = A[t] × k_close   （k_close 把新段对齐到**已有历史的锚点**）
         #   qlib_factor[t] = f[t] × k_factor   （k_factor 同理）
         #   原始价 = $close / $factor 严格成立
-        price = frame["close"].astype(float).to_numpy()
+        price = close
         adjusted = price * factor
         values = {
-            "open": frame["open"].astype(float).to_numpy() * factor * k_close,
-            "high": frame["high"].astype(float).to_numpy() * factor * k_close,
-            "low": frame["low"].astype(float).to_numpy() * factor * k_close,
+            "open": open_ * factor * k_close,
+            "high": high_ * factor * k_close,
+            "low": low_ * factor * k_close,
             "close": adjusted * k_close,
-            "volume": frame["volume"].astype(float).to_numpy(),
+            "volume": volume_,
             "factor": factor * k_factor,
         }
         change = np.zeros_like(price)
@@ -279,7 +305,7 @@ def sync_provider(
             change[1:] = adjusted[1:] / adjusted[:-1] - 1.0
         values["change"] = change
 
-        start_index = calendar_index[dates[0]]
+        start_index = start_pos
         for field_name in QLIB_FIELDS:
             path = field_path(provider_dir, symbol, field_name)
             if not dry_run and path.is_file():
@@ -294,7 +320,7 @@ def sync_provider(
         result.symbols += 1
         result.rows_written += len(dates)
 
-        start_day, end_day = dates[0], dates[-1]
+        start_day, end_day = next(d for d in dates_aligned if d), next(d for d in reversed(dates_aligned) if d)
         old = instruments.get(symbol)
         if old:
             instruments[symbol] = (min(old[0], start_day), max(old[1], end_day))

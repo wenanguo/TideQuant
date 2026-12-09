@@ -223,3 +223,44 @@ def test_sync_replace_covered_uses_new_anchor(tmp_path):
     assert len(values) == 4
     assert values[0] == pytest.approx(1.0, rel=1e-5)
     assert values[-1] == pytest.approx(10.5 / 9.0, rel=1e-5)
+
+
+def test_sync_aligns_to_calendar_positions_not_trading_days(tmp_path):
+    """qlib 的 bin 按**日历位置**存储 —— 标的某天无数据时必须填 NaN，不能整体错位。
+
+    回归：曾经按「标的实际交易日」逐行写入，遇到停牌日后所有后续日期都错位一天。
+    """
+    from tidequant.data.sync import sync_provider
+
+    provider_dir = tmp_path / "cn_data"
+    (provider_dir / "calendars").mkdir(parents=True)
+    (provider_dir / "instruments").mkdir(parents=True)
+    calendar = ["2020-01-02", "2020-01-03", "2020-01-06", "2020-01-07"]
+    (provider_dir / "calendars" / "day.txt").write_text("\n".join(calendar) + "\n", encoding="utf-8")
+    (provider_dir / "instruments" / "all.txt").write_text(f"{SYMBOL}\t2020-01-02\t2020-01-07\n", encoding="utf-8")
+
+    raw_dir = tmp_path / "raw"
+    # 标的在 01-03 停牌（无数据）
+    write_bars(
+        "test",
+        SYMBOL,
+        pd.DataFrame(
+            {
+                "date": ["2020-01-02", "2020-01-06", "2020-01-07"],
+                "open": [10.0, 11.0, 12.0],
+                "high": [10.0, 11.0, 12.0],
+                "low": [10.0, 11.0, 12.0],
+                "close": [10.0, 11.0, 12.0],
+                "volume": [100.0, 110.0, 120.0],
+                "factor": [1.0, 1.0, 1.0],
+            }
+        ),
+        base=raw_dir,
+    )
+    sync_provider("test", provider_dir, base=raw_dir)
+    values = read_values(field_path(provider_dir, SYMBOL, "close"))
+    assert len(values) == 4
+    assert values[0] == pytest.approx(1.0, rel=1e-5)
+    assert np.isnan(values[1])  # 01-03 停牌 → NaN
+    assert values[2] == pytest.approx(1.1, rel=1e-5)  # 01-06 仍在正确位置
+    assert values[3] == pytest.approx(1.2, rel=1e-5)
