@@ -54,7 +54,14 @@ def _prepare_runtime(cfg: ExperimentConfig, root: Path | None = None) -> tuple[P
     """校验数据位置并初始化 qlib 运行环境。"""
     provider_uri = resolve_provider_uri(cfg.data)
     dirs = ensure_dirs(run_root(root).parent)
-    init_qlib(provider_uri, dirs["cache"], cfg.data.region, cfg.data.kernels)
+    # ⚠ 缓存目录必须来自配置（``data.cache_dir``）—— 多个实验并行跑时共用同一个
+    #   qlib 缓存目录会互相覆盖（qlib 写缓存不是并发安全的）。
+    cache_dir = Path(cfg.data.cache_dir).expanduser()
+    if not cache_dir.is_absolute():
+        cache_dir = dirs["root"] / cache_dir
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    init_qlib(provider_uri, cache_dir, cfg.data.region, cfg.data.kernels)
+    dirs["cache"] = cache_dir
     return provider_uri, dirs
 
 

@@ -264,3 +264,42 @@ def test_sync_aligns_to_calendar_positions_not_trading_days(tmp_path):
     assert np.isnan(values[1])  # 01-03 停牌 → NaN
     assert values[2] == pytest.approx(1.1, rel=1e-5)  # 01-06 仍在正确位置
     assert values[3] == pytest.approx(1.2, rel=1e-5)
+
+
+def test_sync_preserves_universe_files(tmp_path):
+    """回归：sync 不得清空指数成分文件。
+
+    曾因 ``read_instruments`` 硬编码读 all.txt、忽略传入路径，导致每次 sync 都把
+    csi300.txt 写成空文件 —— 数据集随即失去 universe，训练报 "Empty data from dataset"。
+    """
+    from tidequant.data.sync import sync_provider
+
+    provider_dir = tmp_path / "cn_data"
+    (provider_dir / "calendars").mkdir(parents=True)
+    (provider_dir / "instruments").mkdir(parents=True)
+    calendar = ["2020-01-02", "2020-01-03", "2020-01-06"]
+    (provider_dir / "calendars" / "day.txt").write_text("\n".join(calendar) + "\n", encoding="utf-8")
+    (provider_dir / "instruments" / "all.txt").write_text(f"{SYMBOL}\t2020-01-02\t2020-01-06\n", encoding="utf-8")
+    universe = provider_dir / "instruments" / "csi300.txt"
+    universe.write_text(f"{SYMBOL}\t2020-01-02\t2020-01-06\n", encoding="utf-8")
+
+    raw_dir = tmp_path / "raw"
+    write_bars(
+        "test",
+        SYMBOL,
+        pd.DataFrame(
+            {
+                "date": ["2020-01-02", "2020-01-03", "2020-01-06"],
+                "open": [10.0, 10.5, 11.0],
+                "high": [10.0, 10.5, 11.0],
+                "low": [10.0, 10.5, 11.0],
+                "close": [10.0, 10.5, 11.0],
+                "volume": [100.0, 110.0, 120.0],
+                "factor": [1.0, 1.0, 1.0],
+            }
+        ),
+        base=raw_dir,
+    )
+    sync_provider("test", provider_dir, base=raw_dir)
+    assert universe.is_file()
+    assert SYMBOL in universe.read_text(encoding="utf-8")
