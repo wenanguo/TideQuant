@@ -239,9 +239,11 @@ def sync_provider(
         end_pos = max(positions)
         length = end_pos - start_pos + 1
 
-        def _aligned(values: np.ndarray) -> np.ndarray:
-            out = np.full(length, np.nan, dtype="float64")
-            offsets = np.asarray(positions, dtype=int) - start_pos
+        def _aligned(
+            values: np.ndarray, _length: int = length, _positions=positions, _start: int = start_pos
+        ) -> np.ndarray:
+            out = np.full(_length, np.nan, dtype="float64")
+            offsets = np.asarray(_positions, dtype=int) - _start
             out[offsets] = values
             return out
 
