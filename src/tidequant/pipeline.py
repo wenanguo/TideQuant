@@ -102,7 +102,8 @@ def train_and_evaluate(cfg: ExperimentConfig) -> dict[str, Any]:
         signal = signal_metrics(pred, label)
         forward = fetch_forward_returns(cfg, IC_DECAY_HORIZONS, "test")
         decay = ic_by_horizon(pred, forward)
-    return {"portfolio": portfolio, "signal": signal, "ic_decay": decay}
+        layers = quantile_group_stats(layered_returns(pred, label, n_quantiles=5))
+    return {"portfolio": portfolio, "signal": signal, "ic_decay": decay, "layers": layers}
 
 
 def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult:
