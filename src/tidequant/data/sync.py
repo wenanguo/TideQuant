@@ -135,8 +135,9 @@ def _anchor_scales(
         new_start, new_end = dates[0], dates[-1]
         old_start_day = existing_dates[0]
         old_end_day = existing_dates[-1]
-        if new_start <= old_start_day and new_end >= old_end_day and close[0] and factor[0]:
-            return 1.0 / float(close[0]), 1.0 / float(factor[0])
+        adjusted_first = float(close[0]) * float(factor[0]) if close[0] and factor[0] else 0.0
+        if new_start <= old_start_day and new_end >= old_end_day and adjusted_first:
+            return 1.0 / adjusted_first, (1.0 / float(factor[0]) if factor[0] else 1.0)
 
     for day, close_value, factor_value in zip(dates, close, factor, strict=True):
         position = index.get(day)
@@ -144,10 +145,11 @@ def _anchor_scales(
             continue
         old_close = existing_close[position]
         old_factor = existing_factor[position] if len(existing_factor) > position else np.nan
+        adjusted_new = float(close_value) * float(factor_value) if factor_value else float(close_value)
         if old_close and np.isfinite(old_close) and old_close != 0:
-            # 已有: qlib_close[d] = A[d] / A[0]  ⇒  新段的 A[t] 要除以同一个 A[0]
-            #      即 k_close = qlib_close[d] / A_new[d]
-            k_close = float(old_close) / float(close_value) if close_value else 1.0
+            # 已有: qlib_close[d] = A[d] / A[0]（A = 原始价 × 复权因子）
+            #      ⇒ 新段的 A[t] 要除以同一个 A[0]：k_close = qlib_close[d] / A_new[d]
+            k_close = float(old_close) / adjusted_new if adjusted_new else 1.0
             if np.isfinite(old_factor) and old_factor != 0 and factor_value:
                 k_factor = float(old_factor) / float(factor_value)
             else:
@@ -160,8 +162,9 @@ def _anchor_scales(
         raise ValueError(
             "新数据与已有历史没有重叠日期，无法确定同一锚点；请用更早的 --start 重新抓取（含重叠期）后再同步"
         )
-    if close[0] and factor[0]:
-        return 1.0 / float(close[0]), 1.0 / float(factor[0])
+    adjusted_first = float(close[0]) * float(factor[0]) if close[0] and factor[0] else 0.0
+    if adjusted_first:
+        return 1.0 / adjusted_first, (1.0 / float(factor[0]) if factor[0] else 1.0)
     return 1.0, 1.0
 
 
@@ -256,17 +259,24 @@ def sync_provider(
             replace_covered=replace_covered,
         )
 
+        # provider 给的是**原始价** P[t] 与 **point-in-time 因子** f(t)；复权价 A = P×f。
+        # qlib 口径：
+        #   qlib_close[t]  = A[t] × k_close   （k_close 把新段对齐到**已有历史的锚点**）
+        #   qlib_factor[t] = f[t] × k_factor   （k_factor 同理）
+        #   原始价 = $close / $factor 严格成立
+        price = frame["close"].astype(float).to_numpy()
+        adjusted = price * factor
         values = {
-            "open": frame["open"].astype(float).to_numpy() * k_close,
-            "high": frame["high"].astype(float).to_numpy() * k_close,
-            "low": frame["low"].astype(float).to_numpy() * k_close,
-            "close": close * k_close,
+            "open": frame["open"].astype(float).to_numpy() * factor * k_close,
+            "high": frame["high"].astype(float).to_numpy() * factor * k_close,
+            "low": frame["low"].astype(float).to_numpy() * factor * k_close,
+            "close": adjusted * k_close,
             "volume": frame["volume"].astype(float).to_numpy(),
             "factor": factor * k_factor,
         }
-        change = np.zeros_like(close)
-        if len(close) > 1:
-            change[1:] = close[1:] / close[:-1] - 1.0
+        change = np.zeros_like(price)
+        if len(adjusted) > 1:
+            change[1:] = adjusted[1:] / adjusted[:-1] - 1.0
         values["change"] = change
 
         start_index = calendar_index[dates[0]]

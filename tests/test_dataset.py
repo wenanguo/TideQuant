@@ -48,3 +48,29 @@ def test_fetch_label_supports_valid_segment(tmp_path):
     cfg = load_config("configs/baseline_lightgbm.yaml")
     label = fetch_label(cfg, "valid")
     assert not label.empty
+
+
+def test_rewrite_to_raw_price_replaces_price_fields():
+    """复权口径改写：价格字段换成 $xxx/$factor（原始交易价），消除前视偏差。"""
+    from tidequant.dataset import rewrite_to_raw_price
+
+    node = {
+        "feature": [["$close", "$open"], ["Mean($high,20)", "$low/$close"]],
+        "label": ("Ref($close,-2)/Ref($close,-1)-1",),
+        "n": 3,
+    }
+    out = rewrite_to_raw_price(node)
+    assert out["feature"][0] == ["$close/$factor", "$open/$factor"]
+    assert out["feature"][1] == ["Mean($high/$factor,20)", "$low/$factor/$close/$factor"]
+    assert out["label"] == ("Ref($close/$factor,-2)/Ref($close/$factor,-1)-1",)
+    assert out["n"] == 3
+
+
+def test_rewrite_fields_keeps_column_names():
+    """改写只能动表达式，列名必须原样保留。"""
+    from tidequant.dataset import rewrite_fields_to_raw_price
+
+    fields = {"feature": (["$close", "Mean($high,20)"], ["KMID", "KHIGH"])}
+    out = rewrite_fields_to_raw_price(fields)
+    assert out["feature"][0] == ["$close/$factor", "Mean($high/$factor,20)"]
+    assert out["feature"][1] == ["KMID", "KHIGH"]
