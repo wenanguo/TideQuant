@@ -76,9 +76,12 @@ def write_calendar(provider_dir: Path, days: list[str]) -> Path:
     return path
 
 
-def read_instruments(provider_dir: Path) -> dict[str, tuple[str, str]]:
-    """读现有标的表：``{symbol: (start, end)}``。"""
-    path = Path(provider_dir) / "instruments" / "all.txt"
+def read_instruments(provider_dir: Path, name: str = "all.txt") -> dict[str, tuple[str, str]]:
+    """读现有标的表：``{symbol: (start, end)}``。
+
+    ``name`` 可以是 ``all.txt``（全量表）或 ``csi300.txt`` 等指数成分文件。
+    """
+    path = Path(provider_dir) / "instruments" / name
     if not path.is_file():
         return {}
     out: dict[str, tuple[str, str]] = {}
@@ -432,7 +435,7 @@ def _update_universe_files(
         path = Path(provider_dir) / "instruments" / f"{universe}.txt"
         if not path.is_file():
             continue
-        entries = read_instruments(path)
+        entries = read_instruments(provider_dir, f"{universe}.txt")
         for symbol, (start, end) in list(entries.items()):
             if symbol in instruments:
                 new_end = max(end, instruments[symbol][1])

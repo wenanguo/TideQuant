@@ -73,6 +73,9 @@ def init_qlib(provider_uri: Path, cache_dir: Path, region: str = "cn", kernels: 
     # （既慢又吃内存）。缓存落在项目内的 cache_dir，第一次算完后后续直接读盘。
     # SimpleDatasetCache 的目录取自 C['local_cache_path']，不接受 kwargs。
     cache_root = Path(cache_dir) / "qlib_cache"
+    # ⚠ qlib **不会自动创建** local_cache_path —— 目录不存在时它会静默地拿不到缓存，
+    #   表现为 "Empty data from dataset"。这里主动创建。
+    cache_root.mkdir(parents=True, exist_ok=True)
     extra["local_cache_path"] = str(cache_root)
     extra["dataset_cache"] = {
         "class": "SimpleDatasetCache",
@@ -219,4 +222,7 @@ def clear_dataset_cache(cache_dir: Path) -> bool:
     if not target.is_dir():
         return False
     shutil.rmtree(target, ignore_errors=True)
+    # ⚠ qlib 写缓存时**不会自动重建父目录** —— 删光目录后必须重建，
+    #   否则后续训练会以 "Cannot save file into a non-existent directory" 失败。
+    target.mkdir(parents=True, exist_ok=True)
     return True
