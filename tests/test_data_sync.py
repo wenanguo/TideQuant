@@ -21,10 +21,12 @@ def _make_qlib_dir(tmp_path, days, close_values, factor_values):
     (provider_dir / "instruments").mkdir(parents=True)
     (provider_dir / "calendars" / "day.txt").write_text("\n".join(days) + "\n", encoding="utf-8")
     (provider_dir / "instruments" / "all.txt").write_text(f"{SYMBOL}\t{days[0]}\t{days[-1]}\n", encoding="utf-8")
-    # qlib 口径：qlib_close[t] = A[t] / A[0]（首日为 1），qlib_factor[t] = f[t] / f[0]
-    scale = 1.0 / close_values[0]
-    q_close = np.asarray(close_values, dtype=float) * scale
-    q_factor = np.asarray(factor_values, dtype=float) / factor_values[0]
+    # qlib 口径：qlib_close[t] = P[t]×f[t] / (P[0]×f[0])，qlib_factor[t] = f[t]/f[0]
+    price = np.asarray(close_values, dtype=float)
+    factor = np.asarray(factor_values, dtype=float)
+    base = price[0] * factor[0]
+    q_close = price * factor / base
+    q_factor = factor / factor[0]
     for name, values in (
         ("open", q_close),
         ("high", q_close),
@@ -38,7 +40,11 @@ def _make_qlib_dir(tmp_path, days, close_values, factor_values):
 
 
 def test_sync_appends_new_rows_without_price_jump(tmp_path):
-    """增量追加后，历史与新段之间不能出现价格断层（锚点必须一致）。"""
+    """增量追加后，历史与新段之间不能出现价格断层（锚点必须一致）。
+
+    provider 契约：**原始价 P[t]** + **point-in-time 因子 f(t)**；
+    qlib 口径：qlib_close = P×f（首日归一化为 1），qlib_factor = f（首日为 1）。
+    """
     days = ["2020-01-02", "2020-01-03", "2020-01-06"]
     close = [10.0, 10.5, 11.0]
     factor = [1.0, 1.0, 1.0]
@@ -170,3 +176,50 @@ def test_verify_detects_missing_calendar(tmp_path):
     (provider_dir / "calendars" / "day.txt").unlink()
     result = verify_provider(provider_dir)
     assert result["ok"] is False
+
+
+def test_sync_replace_covered_uses_new_anchor(tmp_path):
+    """新数据完全覆盖旧数据时，用新数据自己的锚点重写（数据统一的关键）。"""
+    from tidequant.data.sync import sync_provider
+
+    provider_dir = tmp_path / "cn_data"
+    (provider_dir / "calendars").mkdir(parents=True)
+    (provider_dir / "instruments").mkdir(parents=True)
+    calendar = ["2019-01-02", "2019-01-03", "2020-01-02", "2020-01-03"]
+    (provider_dir / "calendars" / "day.txt").write_text("\n".join(calendar) + "\n", encoding="utf-8")
+    (provider_dir / "instruments" / "all.txt").write_text(f"{SYMBOL}\t2019-01-02\t2020-01-03\n", encoding="utf-8")
+    # 旧数据只覆盖后两天（Yahoo 段）
+    old_close = np.array([10.0, 10.5], dtype="float32")
+    for name, values in (
+        ("open", old_close),
+        ("high", old_close),
+        ("low", old_close),
+        ("close", old_close),
+        ("volume", np.full(2, 100.0, dtype="float32")),
+        ("factor", np.ones(2, dtype="float32")),
+    ):
+        write_field(field_path(provider_dir, SYMBOL, name), 2, values)
+
+    raw_dir = tmp_path / "raw"
+    write_bars(
+        "test",
+        SYMBOL,
+        pd.DataFrame(
+            {
+                "date": calendar,
+                "open": [9.0, 9.5, 10.0, 10.5],
+                "high": [9.0, 9.5, 10.0, 10.5],
+                "low": [9.0, 9.5, 10.0, 10.5],
+                "close": [9.0, 9.5, 10.0, 10.5],
+                "volume": [100.0] * 4,
+                "factor": [1.0] * 4,
+            }
+        ),
+        base=raw_dir,
+    )
+    sync_provider("test", provider_dir, base=raw_dir, replace_covered=True)
+    values = read_values(field_path(provider_dir, SYMBOL, "close"))
+    # 用新数据自己的锚点：首日为 1
+    assert len(values) == 4
+    assert values[0] == pytest.approx(1.0, rel=1e-5)
+    assert values[-1] == pytest.approx(10.5 / 9.0, rel=1e-5)

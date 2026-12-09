@@ -1,0 +1,77 @@
+# 单一口径检验：训练与测试**都只用** 2020-09 之后的数据（AKShare 一个来源）
+#
+# 动机：当前数据是两段拼的（1999~2020-09 来自 qlib 官方 dump/Yahoo，2020-09 之后来自
+# AKShare）。如果两段的复权口径有系统性差异，那么「信号在近 5 年衰减」就可能是
+# 数据源造成的假象 —— 本配置让训练与测试都落在同一来源上，直接检验这一点。
+#
+# 数据只到 2026-12，训练只能用 2 年 → 只有 3 个窗口。
+experiment:
+  name: baseline_lightgbm
+  tag: null
+  seed: 42
+
+data:
+  provider_uri: null
+  region: cn
+  universe: csi300
+  cache_dir: .tidequant/cache
+  kernels: 4
+
+handler:
+  name: alpha158
+  custom_features: []
+  label: "Ref($close, -2)/Ref($close, -1) - 1"
+
+segments:
+  train: ["2020-09-26", "2022-09-25"]
+  valid: ["2022-09-26", "2023-09-25"]
+  test: ["2023-09-26", "2024-09-25"]
+
+model:
+  class: LGBModel
+  module_path: qlib.contrib.model.gbdt
+  kwargs:
+    loss: mse
+    colsample_bytree: 0.8879
+    learning_rate: 0.02
+    subsample: 0.8789
+    num_leaves: 20
+    num_boost_round: 200
+    early_stopping_rounds: 50
+
+strategy:
+  class: TopkDropoutStrategy
+  module_path: qlib.contrib.strategy
+  kwargs:
+    topk: 20
+    n_drop: 5
+    hold_thresh: 1
+
+backtest:
+  benchmark: SH000300
+  account: 1000000000
+  exchange_kwargs:
+    freq: day
+    limit_threshold: 0.095
+    deal_price: close
+    open_cost: 0.0005
+    close_cost: 0.0015
+    min_cost: 5
+
+sweep:
+  params:
+    strategy.kwargs.topk: [20]
+    strategy.kwargs.n_drop: [5]
+  select_by: information_ratio
+  segment: valid
+
+robust:
+  seeds: [42, 7, 2024]
+  windows: []
+  walk_forward:
+    start: "2020-09-26"
+    train_years: 2
+    valid_years: 1
+    test_years: 1
+    step_years: 1
+    end: "2026-12-01"

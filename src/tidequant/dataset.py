@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from tidequant.config import ExperimentConfig
@@ -15,12 +16,21 @@ def build_handler(cfg: ExperimentConfig) -> Any:
         )
     from qlib.contrib.data.handler import Alpha158
 
-    return Alpha158(
+    handler = Alpha158(
         instruments=cfg.data.universe,
         start_time=cfg.segments.train[0],
         end_time=cfg.segments.test[1],
         label=([cfg.handler.label], ["LABEL0"]),
     )
+
+    # 复权口径：raw = 用原始交易价（$close/$factor），消除复权价带来的前视偏差。
+    # qlib 的 Alpha158 内部先构造好 loader 再取数（取数是惰性的），所以在这里
+    # 改写表达式配置即可生效。
+    if getattr(cfg.handler, "adjust", "adjusted") == "raw":
+        loader = getattr(handler, "data_loader", None)
+        if loader is not None and hasattr(loader, "fields"):
+            loader.fields = rewrite_fields_to_raw_price(loader.fields)
+    return handler
 
 
 def build_dataset(cfg: ExperimentConfig, handler: Any) -> Any:
@@ -126,3 +136,43 @@ def _segment_range(cfg: ExperimentConfig, segment: str) -> tuple[str, str]:
     if not hasattr(cfg.segments, segment):
         raise ValueError(f"未知区间: {segment}（可选: train/valid/test）")
     return tuple(getattr(cfg.segments, segment))
+
+
+_PRICE_FIELD_RE = re.compile(r"\$(open|high|low|close|vwap)\b")
+
+
+def rewrite_to_raw_price(node: Any) -> Any:
+    """把表达式里的价格字段换成**原始交易价**（$close/$factor 等）。
+
+    qlib 的 $close 是复权价：它的水平里包含**未来**的分红/送转信息
+    （复权/原始 的比值会随时间变化）。用复权价的**水平**类特征训练，
+    模型会学到「复权价高 → 未来分红多」这类伪信号 —— 回测业绩被系统性高估。
+
+    收益率类特征（比值）不受影响（复权因子在分子分母上约掉），但价格水平类
+    （$close、Mean($close,20)、$high/$low…）必须换成原始价才没有前视偏差。
+    """
+    if isinstance(node, str):
+        return _PRICE_FIELD_RE.sub(lambda m: f"{m.group(0)}/$factor", node)
+    if isinstance(node, list):
+        return [rewrite_to_raw_price(item) for item in node]
+    if isinstance(node, tuple):
+        return tuple(rewrite_to_raw_price(item) for item in node)
+    if isinstance(node, dict):
+        return {key: rewrite_to_raw_price(value) for key, value in node.items()}
+    return node
+
+
+def rewrite_fields_to_raw_price(fields: dict) -> dict:
+    """把 loader 已解析的 ``fields`` 里的**表达式**换成原始价（列名不动）。
+
+    qlib 的 ``DLWParser`` 会把 config 解析成 ``self.fields = {组: (表达式列表, 列名列表)}``，
+    并**不保留原 config** —— 所以要改写 fields，且只能改表达式、不能改列名。
+    """
+    out: dict = {}
+    for group, spec in fields.items():
+        if isinstance(spec, tuple) and len(spec) == 2:
+            exprs, names = spec
+            out[group] = (rewrite_to_raw_price(exprs), names)
+        else:
+            out[group] = spec
+    return out

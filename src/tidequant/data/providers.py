@@ -263,7 +263,7 @@ class AkshareProvider(Provider):
             period="daily",
             start_date=start.replace("-", ""),
             end_date=end.replace("-", ""),
-            adjust="hfq",  # 后复权：历史价格不随新数据改变
+            adjust="",
         )
         if frame is None or frame.empty:
             return pd.DataFrame(columns=BAR_COLUMNS)
@@ -277,20 +277,10 @@ class AkshareProvider(Provider):
                 "volume": frame["volume"].astype(float),
             }
         )
-        # 复权因子 = 后复权价 / 不复权价；需再取一次不复权序列
-        raw_frame = ak.stock_zh_a_hist_sina(
-            symbol=raw,
-            period="daily",
-            start_date=start.replace("-", ""),
-            end_date=end.replace("-", ""),
-            adjust="",
-        )
-        if raw_frame is not None and not raw_frame.empty:
-            base = raw_frame.set_index(raw_frame["date"].astype(str))["close"].astype(float)
-            denominator = out["date"].map(base)
-            out["factor"] = (out["close"] / denominator).where(denominator > 0, 1.0)
-        else:
-            out["factor"] = 1.0
+        # point-in-time 因子（只累计该日之前的分红）—— 不用 AKShare 的 hfq：
+        # 后复权价含**未来**分红信息，其水平在未来会变；由 hfq/不复权 反推的因子
+        # 也不是真因子（两个序列口径不一致）。
+        out["factor"] = point_in_time_factors(ak, raw, out["date"].tolist())
         return out[BAR_COLUMNS]
 
 
@@ -352,6 +342,7 @@ class TushareProvider(Provider):
 PROVIDERS = {
     "baostock": BaostockProvider,
     "akshare": AkshareProvider,
+    "akshare_pit": AkshareProvider,  # 同一实现，独立的原始层目录（便于重建数据集）
     "tushare": TushareProvider,
 }
 
@@ -368,6 +359,44 @@ def get_provider(name: str, **kwargs: Any) -> Provider:
 def list_providers() -> list[Provider]:
     """列出所有 provider 实例（用于 `tq data sources`）。"""
     return [cls() for cls in PROVIDERS.values()]
+
+
+def point_in_time_factors(ak, symbol: str, dates: list[str]) -> list[float]:
+    """构造 **point-in-time** 复权因子：只累计**该日之前**已发生的分红/送转。
+
+    AKShare 的 ``hfq-factor`` 接口给的是「以最新为基准」的累计因子 —— 用它做回测
+    特征会引入**前视偏差**（今天的分红信息会改写 2014 年的价格水平）。
+
+    这里从分红事件自己累乘：factor(t) = Π{该事件乘子 : 事件日 ≤ t}，
+    于是 ``原始价 = $close / $factor`` 严格成立，且任一时点只用到当时已知的信息。
+    """
+    try:
+        events = ak.stock_zh_a_hist_sina(
+            symbol=symbol, period="daily", start_date="19900101", end_date="20991231", adjust="hfq-factor"
+        )
+    except Exception:  # noqa: BLE001 - 拿不到分红事件就退化为不复权
+        return [1.0] * len(dates)
+    if events is None or events.empty or "hfq_factor" not in events.columns:
+        return [1.0] * len(dates)
+
+    events = events.copy()
+    events["date"] = events["date"].astype(str)
+    events["factor"] = events["hfq_factor"].astype(float)
+    # 接口给的是「从上市到该事件为止」的累计乘子（越早的事件值越小）。
+    # 每个事件带来的乘子 = 该事件累计 / 上一个事件累计。
+    events = events.sort_values("date").reset_index(drop=True)
+    factors = events["factor"].tolist()
+    event_dates = events["date"].tolist()
+    ratios = [factors[0]] + [factors[i] / factors[i - 1] for i in range(1, len(factors))]
+
+    out = []
+    for day in dates:
+        cumulative = 1.0
+        for event_day, ratio in zip(event_dates, ratios, strict=True):
+            if event_day <= day and ratio and ratio > 0:
+                cumulative *= ratio
+        out.append(cumulative)
+    return out
 
 
 def _is_index(symbol: str) -> bool:

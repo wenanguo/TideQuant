@@ -36,6 +36,10 @@ class HandlerConfig(_Base):
     name: str = "alpha158"
     custom_features: list[str] = Field(default_factory=list)
     label: str = DEFAULT_LABEL
+    # 复权口径：
+    #   "adjusted"（默认）= 用 qlib 的复权价 $close —— **含未来分红信息（前视偏差）**
+    #   "raw"              = 用原始交易价 $close/$factor —— 无前视偏差
+    adjust: str = "adjusted"
 
 
 class ModelConfig(_Base):
