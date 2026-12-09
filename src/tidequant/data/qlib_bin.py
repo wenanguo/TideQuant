@@ -71,7 +71,7 @@ def write_field(path: Path, start_index: int, values: np.ndarray) -> Path:
 
     old_values = read_values(path)
     old_start = read_header(path) or 0
-    old_end = old_start + len(old_values)  # 末尾索引（不含）
+    old_end = old_start + len(old_values)  # 末尾索引（开区间上界）
 
     if start_index > old_end:
         # 纯追加：中间缺的日子用 nan 占位（old_end 是开区间上界）
@@ -80,14 +80,15 @@ def write_field(path: Path, start_index: int, values: np.ndarray) -> Path:
             np.hstack([gap, values]).astype("<f").tofile(fp)
         return path
 
-    # 有重叠 → 合并重写（新数据优先）
+    # 有重叠（或新数据更早）→ 合并重写（新数据优先）
+    start = min(old_start, start_index)
     end = max(old_end, start_index + len(values))
-    merged = np.full(end - old_start, np.nan, dtype="<f")
-    merged[: len(old_values)] = old_values
-    new_slice = slice(start_index - old_start, start_index - old_start + len(values))
-    merged[new_slice] = values
+    merged = np.full(end - start, np.nan, dtype="<f")
+    if len(old_values):
+        merged[old_start - start : old_start - start + len(old_values)] = old_values
+    merged[start_index - start : start_index - start + len(values)] = values
     with path.open("wb") as fp:
-        np.hstack([old_start, merged]).astype("<f").tofile(fp)
+        np.hstack([start, merged]).astype("<f").tofile(fp)
     return path
 
 

@@ -168,6 +168,7 @@ def robust_command(
     ),
     seeds: str | None = typer.Option(None, "--seeds", help="覆盖 robust.seeds，逗号分隔"),
     override: list[str] | None = typer.Option(None, "--override", help="覆盖配置项，如 strategy.kwargs.topk=50"),
+    windows: str | None = typer.Option(None, "--windows", help="只跑这些窗口（编号，逗号分隔）"),
 ) -> None:
     """多窗口 + 多 seed 的样本外稳健性检验。"""
     from tidequant.robustness import resolve_windows, run_robustness
@@ -176,6 +177,10 @@ def robust_command(
     cfg = load_config(config, overrides)
     if seeds:
         cfg.robust.seeds = [int(item.strip()) for item in seeds.split(",") if item.strip()]
+    if windows:
+        wanted = {int(item.strip()) for item in windows.split(",") if item.strip()}
+        resolved = resolve_windows(cfg)
+        cfg.robust.windows = [w for i, w in enumerate(resolved) if i in wanted]
 
     windows = resolve_windows(cfg)
     seed_list = list(cfg.robust.seeds) or [cfg.experiment.seed]

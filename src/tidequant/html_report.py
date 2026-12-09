@@ -28,9 +28,11 @@ PORTFOLIO_LABELS = {
 }
 
 SIGNAL_LABELS = {
-    "ic_mean": "IC 均值",
+    "ic_mean": "IC 均值（Pearson）",
     "ic_std": "IC 标准差",
-    "icir": "ICIR",
+    "icir": "ICIR（Pearson）",
+    "ic_rank_mean": "IC 均值（Rank/Spearman）",
+    "ic_rank_ir": "ICIR（Rank）",
     "n_days": "评估天数",
     "n_valid_days": "有效天数",
 }
@@ -157,10 +159,22 @@ def _layers_section(summary: dict) -> str:
     spread = stats.get("spread_mean")
     monotonicity = stats.get("monotonicity")
     win_rate = stats.get("top_bottom_win_rate")
+    q5 = group_means.get("Q5")
+    q1 = group_means.get("Q1")
+    divergence = ""
+    if isinstance(q5, (int, float)) and isinstance(q1, (int, float)) and spread is not None:
+        if q5 <= 0:
+            divergence = (
+                "<div class='warning'>⚠ <strong>最高分组 Q5 的平均前视收益不为正</strong> —— "
+                "组合实际持有的是这一组，等于多头端没抓到上涨的标的。"
+                "此时若 IC（Pearson）仍为正，说明 IC 被极端收益拉高了，"
+                "应以秩 IC 与分层单调性为准。</div>"
+            )
     return (
         "<h2>分层检验</h2>"
         "<p class='note'>按预测值逐日分组（Q1 最低 → Q5 最高），看各组平均前视收益是否单调。"
         "单调说明信号是真实排序信号；不单调说明预测力集中在个别标的或时段。</p>"
+        f"{divergence}"
         f"<table><thead><tr><th>分组</th><th class='num'>平均前视收益</th></tr></thead><tbody>{rows}</tbody></table>"
         "<p class='note'>"
         f"多空价差（Q5-Q1）均值 {_fmt(spread, 5)}"
@@ -963,6 +977,50 @@ def render_robust_report(summary: dict) -> str:
         f"<tbody>{''.join(detail_rows)}</tbody></table>"
     )
 
+    # 逐窗口诊断：IC（Pearson / Rank）与分层单调性、多头端收益
+    diag_rows = []
+    diag_windows = sorted({r.get("window_index") for r in rows})
+    for window_index in diag_windows:
+        group = [r for r in rows if r.get("window_index") == window_index]
+        if not group:
+            continue
+
+        def mean(key: str, _group: list[dict] = group) -> float:
+            return sum((r.get("portfolio") or {}).get(key, 0.0) for r in _group) / len(_group)
+
+        ic = sum((r.get("signal") or {}).get("ic_mean", 0.0) for r in group) / len(group)
+        ic_rank_values = [(r.get("signal") or {}).get("ic_rank_mean") for r in group]
+        ic_rank_values = [v for v in ic_rank_values if isinstance(v, (int, float))]
+        ic_rank = sum(ic_rank_values) / len(ic_rank_values) if ic_rank_values else None
+        layers = group[0].get("layers") or {}
+        means = layers.get("group_means") or {}
+        q5 = means.get("Q5")
+        q1 = means.get("Q1")
+        spread = (q5 - q1) if isinstance(q5, (int, float)) and isinstance(q1, (int, float)) else None
+        flag = ""
+        if isinstance(q5, (int, float)) and q5 <= 0:
+            flag = " ⚠ Q5≤0"
+        diag_rows.append(
+            f"<tr><td>W{window_index}</td>"
+            f"<td>{_esc((group[0].get('test') or [''])[0])}</td>"
+            f"<td class='num'>{_fmt(mean('annualized_return'))}</td>"
+            f"<td class='num'>{_fmt(mean('excess_annualized_return'))}</td>"
+            f"<td class='num'>{_fmt(ic, 4)}</td>"
+            f"<td class='num'>{_fmt(ic_rank, 4)}</td>"
+            f"<td class='num'>{_fmt(spread, 5)}</td>"
+            f"<td class='num'>{_fmt(layers.get('monotonicity'), 2)}</td>"
+            f"<td>{flag}</td></tr>"
+        )
+    diag_table = (
+        "<table><thead><tr><th>窗口</th><th>年份</th><th class='num'>年化</th><th class='num'>超额</th>"
+        "<th class='num'>IC(P)</th><th class='num'>IC(Rank)</th><th class='num'>Q5-Q1</th>"
+        "<th class='num'>单调性</th><th>提示</th></tr></thead>"
+        f"<tbody>{''.join(diag_rows)}</tbody></table>"
+        "<p class='note'>Q5-Q1 为最高分组与最低分组的平均前视收益差（日均）。"
+        "若 Q5≤0 而 IC(P) 仍为正，说明 IC 被极端收益拉高、"
+        "多头端实际没抓到上涨标的 —— 此时应以秩 IC 与分层为准。</p>"
+    )
+
     charts = []
     window_chart = _robust_window_chart(rows)
     if window_chart:
@@ -1006,6 +1064,9 @@ def render_robust_report(summary: dict) -> str:
 
 <h2>窗口划分</h2>
 {window_table}
+
+<h2>逐窗口诊断</h2>
+{diag_table}
 
 <h2>明细</h2>
 {detail_table}

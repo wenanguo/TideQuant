@@ -83,3 +83,16 @@ def test_qlib_can_read_what_we_write(tmp_path):
     assert "[1.0, 2.0, 3.0, 4.0, 5.0]" in lines[0]
     assert "[100.0, 200.0, 300.0, 400.0, 500.0]" in lines[1]
     assert "[1.0, 1.0, 1.0, 1.0, 1.0]" in lines[2]
+
+
+def test_write_field_handles_new_data_starting_before_existing(tmp_path):
+    """新数据起点早于旧数据时，合并后两段都要在，且旧数据位置不变。"""
+    path = tmp_path / "close.day.bin"
+    write_field(path, start_index=10, values=np.array([1.0, 2.0], dtype="float32"))
+    # 新数据从更早的位置开始（index 5）
+    write_field(path, start_index=5, values=np.array([9.0, 9.5, 9.9], dtype="float32"))
+    assert read_header(path) == 5
+    values = read_values(path)
+    assert len(values) == 7  # index 5..11
+    assert values[0] == 9.0 and values[2] == 9.9
+    assert values[5] == 1.0 and values[6] == 2.0  # 旧数据仍在原位

@@ -142,7 +142,13 @@ def _anchor_scales(
             else:
                 k_factor = 1.0
             return k_close, k_factor
-    # 没有重叠：用新段自己的首日做锚点
+    # 没有重叠日
+    # ⚠ 若该标的**已有历史**，两者锚点不同，直接写会产生价格断层 —— 拒绝写入。
+    #   只有「该标的历史数据本来就从新段开始」时才能用新段自己的首日做锚点。
+    if existing_close.size:
+        raise ValueError(
+            "新数据与已有历史没有重叠日期，无法确定同一锚点；请用更早的 --start 重新抓取（含重叠期）后再同步"
+        )
     if close[0] and factor[0]:
         return 1.0 / float(close[0]), 1.0 / float(factor[0])
     return 1.0, 1.0

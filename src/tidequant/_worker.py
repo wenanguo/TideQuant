@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--grid", help="JSON：参数组合列表（nested 模式）")
     args = parser.parse_args(argv)
 
+    from tidequant.analysis import layered_returns, quantile_group_stats
     from tidequant.backtest import run_backtest
     from tidequant.config import apply_overrides, load_config
     from tidequant.dataset import build_dataset, build_handler, fetch_label
@@ -89,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
                         "seed": seed,
                         "portfolio": portfolio_metrics(result.report_normal),
                         "signal": signal_metrics(pred, label),
+                        "layers": quantile_group_stats(layered_returns(pred, label, n_quantiles=5)),
                     }
                 )
             payload = results
