@@ -40,14 +40,49 @@ def _pearson(x: np.ndarray, y: np.ndarray) -> float:
     return float(np.corrcoef(x, y)[0, 1])
 
 
-def ic_series(pred: pd.Series, label: pd.Series) -> pd.Series:
-    """逐日横截面 Pearson 相关系数（IC 序列）。"""
+def _rankdata(values: np.ndarray) -> np.ndarray:
+    """平均秩（与 scipy.stats.rankdata 一致，避免额外依赖）。"""
+    order = np.argsort(values, kind="mergesort")
+    ranks = np.empty(len(values), dtype=float)
+    ranks[order] = np.arange(1, len(values) + 1, dtype=float)
+    sorted_values = values[order]
+    i = 0
+    while i < len(sorted_values):
+        j = i
+        while j + 1 < len(sorted_values) and sorted_values[j + 1] == sorted_values[i]:
+            j += 1
+        if j > i:
+            ranks[order[i : j + 1]] = (i + j + 2) / 2
+        i = j + 1
+    return ranks
+
+
+def _rank_corr(x: np.ndarray, y: np.ndarray) -> float:
+    """Spearman（秩）相关：对极值不敏感，反映**排序能力**而非线性关系。
+
+    Pearson IC 可能被少数极端收益拉高，掩盖「高分组其实不赚钱」的情况
+    （2020 年的样本外检验就出现过：Pearson IC +0.082，但 Q5 的平均收益 ≈ 0）。
+    """
+    if len(x) < 3:
+        return float("nan")
+    x_r, y_r = _rankdata(x), _rankdata(y)
+    if np.std(x_r) == 0 or np.std(y_r) == 0:
+        return float("nan")
+    return float(np.corrcoef(x_r, y_r)[0, 1])
+
+
+def ic_series(pred: pd.Series, label: pd.Series, method: str = "pearson") -> pd.Series:
+    """逐日横截面相关系数（IC 序列）。
+
+    ``method="pearson"``（默认）或 ``"rank"``（Spearman 秩相关）。
+    """
     joined = align_pred_label(pred, label)
     if joined.empty:
         return pd.Series(dtype=float, name="ic")
+    corr_fn = _rank_corr if method == "rank" else _pearson
     values = []
     for _, group in joined.groupby(level="datetime"):
-        values.append(_pearson(group["pred"].to_numpy(dtype=float), group["label"].to_numpy(dtype=float)))
+        values.append(corr_fn(group["pred"].to_numpy(dtype=float), group["label"].to_numpy(dtype=float)))
     result = pd.Series(
         values, index=pd.Index(sorted(joined.index.get_level_values("datetime").unique()), name="datetime")
     )
@@ -81,6 +116,7 @@ def signal_metrics(pred: pd.Series, label: pd.Series) -> dict[str, Any]:
     非恒定）的天数。两者的区别很重要：常数预测序列下所有 IC 都是 NaN。
     """
     ic = ic_series(pred, label)
+    ic_rank = ic_series(pred, label, method="rank")
     valid = ic.dropna()
     metrics: dict[str, Any] = {
         "ic_mean": None,
@@ -89,6 +125,12 @@ def signal_metrics(pred: pd.Series, label: pd.Series) -> dict[str, Any]:
         "n_days": int(len(ic)),
         "n_valid_days": int(len(valid)),
     }
+    # 秩相关（Spearman）：对极值不敏感，更能反映排序能力
+    rank_valid = ic_rank.dropna()
+    metrics["ic_rank_mean"] = float(rank_valid.mean()) if len(rank_valid) else None
+    metrics["ic_rank_ir"] = (
+        float(rank_valid.mean() / rank_valid.std(ddof=1)) if len(rank_valid) > 1 and rank_valid.std(ddof=1) else None
+    )
     if valid.empty:
         return metrics
     ic_mean = float(valid.mean())

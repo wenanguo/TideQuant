@@ -57,6 +57,9 @@ def resolve_windows(cfg: ExperimentConfig) -> list[dict]:
     else:
         raise ValueError("没有可用的检验窗口：请配置 robust.windows 或 robust.walk_forward")
     _assert_disjoint(windows)
+    # 带上原始编号，便于「只跑指定窗口」时仍显示正确的窗口号
+    for index, window in enumerate(windows):
+        window.setdefault("index", index)
     return windows
 
 
@@ -224,13 +227,14 @@ def run_robustness(
         for metrics in window_metrics:
             rows.append(
                 {
-                    "window_index": index,
+                    "window_index": int(window.get("index", index)),
                     "train": list(window["train"]),
                     "valid": list(window["valid"]),
                     "test": list(window["test"]),
                     "seed": metrics.get("seed"),
                     "portfolio": metrics.get("portfolio", {}),
                     "signal": metrics.get("signal", {}),
+                    "layers": metrics.get("layers", {}),
                 }
             )
 

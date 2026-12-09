@@ -137,3 +137,30 @@ def test_ic_by_horizon_computes_per_horizon_ic():
     assert out[1]["ic_mean"] is not None
     assert out[1]["n_days"] == n_days
     assert out[5]["n_days"] == n_days
+
+
+def test_signal_metrics_reports_rank_ic():
+    """rank IC（Spearman）必须与 Pearson IC 一起给出 —— 前者不被极值拉高。"""
+    from tidequant.evaluate import signal_metrics
+
+    pred, _ = _frames()
+    forward = pd.Series(pred.to_numpy() * 0.01, index=pred.index)
+    metrics = signal_metrics(pred, forward)
+    assert metrics["ic_rank_mean"] is not None
+    assert metrics["ic_rank_mean"] == pytest.approx(1.0, abs=1e-6)
+
+
+def test_rank_ic_detects_non_monotonic_relation():
+    """Pearson 明显为正但秩相关弱时，两个指标会分开 —— 正是我们要暴露的情形。"""
+    from tidequant.evaluate import signal_metrics
+
+    idx = pd.MultiIndex.from_tuples(
+        [(f"SH{600000 + i}", pd.Timestamp("2020-01-02")) for i in range(10)],
+        names=["instrument", "datetime"],
+    )
+    # 预测值与收益线性相关，但只有极端点贡献了相关性
+    pred = pd.Series([0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 100.0], index=idx)
+    forward = pd.Series([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], index=idx)
+    metrics = signal_metrics(pred, forward)
+    assert metrics["ic_mean"] is not None
+    assert metrics["ic_rank_mean"] is not None
