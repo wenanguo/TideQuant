@@ -146,3 +146,42 @@ def test_worker_command_includes_overrides(monkeypatch):
     cmd = captured["cmd"]
     assert "--override" in cmd
     assert "strategy.kwargs.topk=50" in cmd
+
+
+def test_robust_summary_records_provider_uri(tmp_path, monkeypatch):
+    """summary.json 必须记下数据集标识，否则跨数据集的运行无法区分。"""
+    import json
+
+    from tidequant.config import ExperimentConfig
+    from tidequant.robustness import run_robustness
+
+    def fake_eval(cfg, config_path, seeds, overrides):
+        return [
+            {
+                "window_index": 0,
+                "train": ["2010-01-01", "2014-12-31"],
+                "valid": ["2015-01-01", "2015-12-31"],
+                "test": ["2016-01-01", "2016-12-31"],
+                "seed": seed,
+                "portfolio": {"annualized_return": 0.1, "information_ratio": 1.0, "max_drawdown": -0.1},
+                "signal": {"ic_mean": 0.05},
+                "layers": {},
+            }
+            for seed in seeds
+        ]
+
+    monkeypatch.setattr("tidequant.robustness._evaluate_window_in_subprocess", fake_eval)
+    cfg = ExperimentConfig(experiment={"name": "x"})
+    cfg.data.provider_uri = "/tmp/fake-provider"
+    cfg.robust.seeds = [42]
+    cfg.robust.windows = [
+        {
+            "train": ["2010-01-01", "2014-12-31"],
+            "valid": ["2015-01-01", "2015-12-31"],
+            "test": ["2016-01-01", "2016-12-31"],
+        }
+    ]
+    result = run_robustness(cfg, root=tmp_path, config_path=tmp_path / "cfg.yaml")
+    summary = json.loads((result.robust_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["provider_uri"] == "/tmp/fake-provider"
+    assert summary["universe"] == cfg.data.universe

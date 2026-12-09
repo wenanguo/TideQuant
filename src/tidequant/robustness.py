@@ -246,6 +246,11 @@ def run_robustness(
     summary = {
         "robust_id": robust_id,
         "experiment": cfg.experiment.name,
+        # ⚠ 必须记下**数据集标识** —— 否则不同数据集上的运行无法区分，
+        #   事后对比只能靠猜（历史上就因此把旧实验误归类过）。
+        "provider_uri": str(cfg.data.provider_uri or ""),
+        "universe": cfg.data.universe,
+        "config_path": str(config_path) if config_path else "",
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "seeds": seeds,
         "windows": [
