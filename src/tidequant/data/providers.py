@@ -342,6 +342,7 @@ class TushareProvider(Provider):
 PROVIDERS = {
     "baostock": BaostockProvider,
     "akshare": AkshareProvider,
+    "akshare_pit": AkshareProvider,  # 同一实现，独立的原始层目录（便于重建数据集）
     "tushare": TushareProvider,
 }
 
