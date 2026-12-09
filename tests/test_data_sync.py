@@ -187,14 +187,17 @@ def test_sync_replace_covered_uses_new_anchor(tmp_path):
     (provider_dir / "instruments").mkdir(parents=True)
     calendar = ["2019-01-02", "2019-01-03", "2020-01-02", "2020-01-03"]
     (provider_dir / "calendars" / "day.txt").write_text("\n".join(calendar) + "\n", encoding="utf-8")
-    (provider_dir / "instruments" / "all.txt").write_text(
-        f"{SYMBOL}\t2019-01-02\t2020-01-03\n", encoding="utf-8"
-    )
+    (provider_dir / "instruments" / "all.txt").write_text(f"{SYMBOL}\t2019-01-02\t2020-01-03\n", encoding="utf-8")
     # 旧数据只覆盖后两天（Yahoo 段）
     old_close = np.array([10.0, 10.5], dtype="float32")
-    for name, values in (("open", old_close), ("high", old_close), ("low", old_close),
-                         ("close", old_close), ("volume", np.full(2, 100.0, dtype="float32")),
-                         ("factor", np.ones(2, dtype="float32"))):
+    for name, values in (
+        ("open", old_close),
+        ("high", old_close),
+        ("low", old_close),
+        ("close", old_close),
+        ("volume", np.full(2, 100.0, dtype="float32")),
+        ("factor", np.ones(2, dtype="float32")),
+    ):
         write_field(field_path(provider_dir, SYMBOL, name), 2, values)
 
     raw_dir = tmp_path / "raw"

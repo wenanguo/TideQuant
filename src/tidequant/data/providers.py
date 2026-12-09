@@ -382,14 +382,12 @@ def point_in_time_factors(ak, symbol: str, dates: list[str]) -> list[float]:
     events = events.copy()
     events["date"] = events["date"].astype(str)
     events["factor"] = events["hfq_factor"].astype(float)
-    # 接口给的是累计因子（以最新为基准），每个事件的乘子 = 该事件因子 / 后一事件因子
+    # 接口给的是「从上市到该事件为止」的累计乘子（越早的事件值越小）。
+    # 每个事件带来的乘子 = 该事件累计 / 上一个事件累计。
     events = events.sort_values("date").reset_index(drop=True)
     factors = events["factor"].tolist()
     event_dates = events["date"].tolist()
-    ratios = []
-    for index, factor in enumerate(factors):
-        nxt = factors[index + 1] if index + 1 < len(factors) else 1.0
-        ratios.append(factor / nxt if nxt else factor)
+    ratios = [factors[0]] + [factors[i] / factors[i - 1] for i in range(1, len(factors))]
 
     out = []
     for day in dates:
