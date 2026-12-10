@@ -1,0 +1,77 @@
+# 统一数据集（AKShare 口径）上的样本外检验
+#
+# 数据集：~/.qlib/qlib_data/cn_data_pit —— csi300 全历史用「不复权价 + point-in-time
+# 因子」重建（单一入口、单一口径）。注意：AKShare 口径与 qlib 官方（Yahoo）口径不同，
+# 本数据集的结论只在 AKShare 口径下成立。
+experiment:
+  name: baseline_lightgbm_2022
+  tag: null
+  seed: 42
+
+data:
+  provider_uri: ~/.qlib/qlib_data/cn_data_pit
+  region: cn
+  universe: csi300
+  cache_dir: .tidequant/cache_pit
+  kernels: 4
+
+handler:
+  name: alpha158
+  custom_features: []
+  label: "Ref($close, -2)/Ref($close, -1) - 1"
+
+segments:
+  train: ["2016-01-01", "2020-12-31"]
+  valid: ["2021-01-01", "2021-12-31"]
+  test: ["2022-01-01", "2022-12-31"]
+
+model:
+  class: LGBModel
+  module_path: qlib.contrib.model.gbdt
+  kwargs:
+    loss: mse
+    colsample_bytree: 0.8879
+    learning_rate: 0.02
+    subsample: 0.8789
+    num_leaves: 20
+    num_boost_round: 200
+    early_stopping_rounds: 50
+
+strategy:
+  class: BetaTargetStrategy
+  module_path: tidequant.strategy
+  kwargs:
+    topk: 20
+    n_drop: 5
+    hold_thresh: 5
+    target_beta: 0.8
+    beta_window: 120
+
+backtest:
+  benchmark: SH000300
+  account: 1000000000
+  exchange_kwargs:
+    freq: day
+    limit_threshold: 0.095
+    deal_price: close
+    open_cost: 0.0005
+    close_cost: 0.0015
+    min_cost: 5
+
+sweep:
+  params:
+    strategy.kwargs.topk: [20]
+    strategy.kwargs.n_drop: [5]
+  select_by: information_ratio
+  segment: valid
+
+robust:
+  seeds: [42, 7, 2024]
+  windows: []
+  walk_forward:
+    start: "2008-01-01"
+    train_years: 5
+    valid_years: 1
+    test_years: 1
+    step_years: 1
+    end: "2026-12-01"

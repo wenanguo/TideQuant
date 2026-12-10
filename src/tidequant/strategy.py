@@ -17,20 +17,22 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from qlib.backtest.decision import Order, OrderDir, TradeDecisionWO
 from qlib.contrib.strategy import TopkDropoutStrategy
 from qlib.contrib.strategy.signal_strategy import BaseSignalStrategy
 
+from tidequant.beta import solve_target_weights
 from tidequant.config import ExperimentConfig
 
 
-def build_strategy_config(cfg: ExperimentConfig, pred: pd.Series) -> dict[str, Any]:
+def build_strategy_config(cfg: ExperimentConfig, pred: pd.Series, **extra: Any) -> dict[str, Any]:
     """构造 qlib 策略配置，把预测信号注入策略 kwargs。"""
     return {
         "class": cfg.strategy.class_,
         "module_path": cfg.strategy.module_path,
-        "kwargs": {**cfg.strategy.kwargs, "signal": pred},
+        "kwargs": {**cfg.strategy.kwargs, "signal": pred, **extra},
     }
 
 
@@ -114,6 +116,16 @@ class BufferedTopkStrategy(BaseSignalStrategy):
         self.hold_thresh = int(hold_thresh)
         self.forbid_all_trade_at_limit = forbid_all_trade_at_limit
 
+    def target_weights(self, buy: list[str]) -> dict[str, float]:
+        """买入标的的目标权重（等权）。
+
+        子类可以改写这个钩子来改变权重分配方式（例如按 beta 调整）。
+        """
+        if not buy:
+            return {}
+        weight = 1.0 / len(buy)
+        return {code: weight for code in buy}
+
     def generate_trade_decision(self, execute_result: Any = None) -> Any:
         trade_step = self.trade_calendar.get_trade_step()
         trade_start_time, trade_end_time = self.trade_calendar.get_step_time(trade_step)
@@ -159,7 +171,8 @@ class BufferedTopkStrategy(BaseSignalStrategy):
                 trade_val, trade_cost, _ = self.trade_exchange.deal_order(sell_order, position=current_temp)
                 cash += trade_val - trade_cost
 
-        value = cash / len(buy) if len(buy) > 0 else 0
+        weights = self.target_weights(buy)
+        value = cash if len(buy) > 0 else 0
         for code in buy:
             if not self.trade_exchange.is_stock_tradable(
                 stock_id=code,
@@ -171,7 +184,180 @@ class BufferedTopkStrategy(BaseSignalStrategy):
             buy_price = self.trade_exchange.get_deal_price(
                 stock_id=code, start_time=trade_start_time, end_time=trade_end_time, direction=OrderDir.BUY
             )
-            buy_amount = value / buy_price
+            buy_amount = value * weights.get(code, 0.0) / buy_price
+            factor = self.trade_exchange.get_factor(stock_id=code, start_time=trade_start_time, end_time=trade_end_time)
+            buy_amount = self.trade_exchange.round_amount_by_trade_unit(buy_amount, factor)
+            buy_order_list.append(
+                Order(
+                    stock_id=code,
+                    amount=buy_amount,
+                    start_time=trade_start_time,
+                    end_time=trade_end_time,
+                    direction=Order.BUY,
+                )
+            )
+        return TradeDecisionWO(sell_order_list + buy_order_list, self)
+
+
+class BetaTargetStrategy(BufferedTopkStrategy):
+    """按 **目标组合 beta** 分配权重的 TopK 策略。
+
+    动机：§15 的归因显示，组合的亏损很大一部分来自 **beta 拖累**（2022 年 beta 1.20
+    贡献了 -26%），而 alpha 是正的。于是「降低组合 beta」是一个直接的改进方向。
+
+    与等权 TopK 的差别：**买入金额按目标权重分配**，权重由 beta 约束解出 ——
+    低 beta 的标的权重更高，高 beta 的更低，使组合 beta 逼近 ``target_beta``。
+
+    ⚠ **纯多头做不到 beta = 0**：A 股几乎全是正 beta，组合 beta 的可行区间是
+    ``[min(beta_i), max(beta_i)]``。目标不可达时求解器返回**最接近的可行解**
+    （而不是报错），并在权重里体现为「尽量集中到低 beta 标的」。
+
+    ⚠ beta 必须是 **point-in-time** 的：``betas`` 是「日期 × 标的」的滚动 beta 矩阵，
+    第 T 行只用到 T-1 及之前的收益（``tidequant.beta.rolling_betas`` 已做 shift(1)）。
+
+    权重跟踪：每天把组合拉回目标权重（只交易偏离的部分），
+    卖出受 ``hold_thresh``（最短持有天数）约束。
+    """
+
+    def __init__(
+        self,
+        *,
+        betas: pd.DataFrame,
+        target_beta: float = 0.8,
+        risk_degree: float = 1.0,
+        beta_tolerance: float = 1e-4,
+        beta_window: int = 120,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.betas = betas
+        self.target_beta = float(target_beta)
+        self.risk_degree = float(risk_degree)
+        self.beta_tolerance = float(beta_tolerance)
+        # beta_window 只用于**预计算** beta（回测前一步完成），策略本身不再需要
+        self.beta_window = int(beta_window)
+        if not 0 < self.risk_degree <= 1:
+            raise ValueError(f"risk_degree 必须落在 (0, 1]，收到 {risk_degree}")
+
+    def _beta_row(self, when: pd.Timestamp) -> pd.Series:
+        """取截至 ``when``（含）最新的一行 beta。"""
+        index = self.betas.index
+        if len(index) == 0:
+            return pd.Series(dtype=float)
+        pos = index.searchsorted(when, side="right") - 1
+        if pos < 0:
+            return pd.Series(dtype=float)
+        return self.betas.iloc[pos]
+
+    def target_weights(self, buy: list[str]) -> dict[str, float]:
+        """按目标 beta 解出买入标的的权重。"""
+        if not buy:
+            return {}
+        betas_row = self._beta_row(
+            pd.Timestamp(self.trade_calendar.get_step_time(self.trade_calendar.get_trade_step())[0])
+        )
+        values = np.array([float(betas_row.get(code, np.nan)) for code in buy], dtype=float)
+        solution = solve_target_weights(values, self.target_beta)
+        weights = solution.weights
+        total = weights.sum()
+        if total <= 0:
+            return {code: 1.0 / len(buy) for code in buy}
+        return {code: float(weights[i]) for i, code in enumerate(buy)}
+
+    def generate_trade_decision(self, execute_result: Any = None) -> Any:
+        """按目标权重交易（而非等权买入）。"""
+        trade_step = self.trade_calendar.get_trade_step()
+        trade_start_time, trade_end_time = self.trade_calendar.get_step_time(trade_step)
+        pred_start_time, pred_end_time = self.trade_calendar.get_step_time(trade_step, shift=1)
+
+        pred_score = self.signal.get_signal(start_time=pred_start_time, end_time=pred_end_time)
+        if isinstance(pred_score, pd.DataFrame):
+            pred_score = pred_score.iloc[:, 0]
+        if pred_score is None:
+            return TradeDecisionWO([], self)
+
+        current_temp = copy.deepcopy(self.trade_position)
+        cash = current_temp.get_cash()
+        held = list(current_temp.get_stock_list())
+        ranked = list(pred_score.sort_values(ascending=False).index)
+        desired = [code for code in ranked if code in set(ranked)][: self.topk]
+
+        # 当前持仓市值与总资产
+        prices: dict[str, float] = {}
+        for code in held:
+            price = self.trade_exchange.get_deal_price(
+                stock_id=code, start_time=trade_start_time, end_time=trade_end_time, direction=OrderDir.SELL
+            )
+            prices[code] = float(price) if price else 0.0
+        stock_value = sum(current_temp.get_stock_amount(code) * prices.get(code, 0.0) for code in held)
+        total_value = cash + stock_value
+        if total_value <= 0:
+            return TradeDecisionWO([], self)
+
+        betas_row = self._beta_row(pd.Timestamp(trade_start_time))
+        beta_values = np.array([float(betas_row.get(code, np.nan)) for code in desired], dtype=float)
+        solution = solve_target_weights(beta_values, self.target_beta)
+        weights = solution.weights / solution.weights.sum() if solution.weights.sum() > 0 else None
+        if weights is None:
+            return TradeDecisionWO([], self)
+
+        target_value = {code: total_value * self.risk_degree * float(weights[i]) for i, code in enumerate(desired)}
+        current_value = {code: current_temp.get_stock_amount(code) * prices.get(code, 0.0) for code in held}
+
+        sell_order_list: list[Order] = []
+        buy_order_list: list[Order] = []
+
+        # 卖出：不在目标组合里的全卖；超配的部分卖
+        for code in held:
+            if not self.trade_exchange.is_stock_tradable(
+                stock_id=code,
+                start_time=trade_start_time,
+                end_time=trade_end_time,
+                direction=None if self.forbid_all_trade_at_limit else OrderDir.SELL,
+            ):
+                continue
+            if current_temp.get_stock_count(code, bar=self.trade_calendar.get_freq()) < self.hold_thresh:
+                continue
+            keep = target_value.get(code, 0.0)
+            excess = current_value.get(code, 0.0) - keep
+            if excess <= 1e-6:
+                continue
+            price = prices.get(code, 0.0)
+            if price <= 0:
+                continue
+            sell_amount = min(excess / price, current_temp.get_stock_amount(code))
+            sell_order = Order(
+                stock_id=code,
+                amount=sell_amount,
+                start_time=trade_start_time,
+                end_time=trade_end_time,
+                direction=Order.SELL,
+            )
+            if self.trade_exchange.check_order(sell_order):
+                sell_order_list.append(sell_order)
+                trade_val, trade_cost, _ = self.trade_exchange.deal_order(sell_order, position=current_temp)
+                cash += trade_val - trade_cost
+
+        # 买入：不足目标权重的补足
+        for code in desired:
+            if not self.trade_exchange.is_stock_tradable(
+                stock_id=code,
+                start_time=trade_start_time,
+                end_time=trade_end_time,
+                direction=None if self.forbid_all_trade_at_limit else OrderDir.BUY,
+            ):
+                continue
+            need = target_value.get(code, 0.0) - current_value.get(code, 0.0)
+            if need <= 1e-6:
+                continue
+            buy_price = self.trade_exchange.get_deal_price(
+                stock_id=code, start_time=trade_start_time, end_time=trade_end_time, direction=OrderDir.BUY
+            )
+            if not buy_price:
+                continue
+            buy_amount = min(need / buy_price, cash)
+            if buy_amount <= 0:
+                continue
             factor = self.trade_exchange.get_factor(stock_id=code, start_time=trade_start_time, end_time=trade_end_time)
             buy_amount = self.trade_exchange.round_amount_by_trade_unit(buy_amount, factor)
             buy_order_list.append(

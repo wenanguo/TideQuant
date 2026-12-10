@@ -70,10 +70,11 @@ def run_backtest(cfg: ExperimentConfig, pred: pd.Series, segment: str = "test") 
     任何空结果都直接报错，不产出空报告冒充成功。
     """
     start_time, end_time = backtest_time_range(cfg, segment)
+    strategy = build_strategy_config(cfg, pred, **_strategy_extras(cfg, pred, start_time, end_time))
     portfolio_dict, _indicator_dict = _qlib_backtest(
         start_time=start_time,
         end_time=end_time,
-        strategy=build_strategy_config(cfg, pred),
+        strategy=strategy,
         executor={
             "class": "SimulatorExecutor",
             "module_path": "qlib.backtest.executor",
@@ -91,6 +92,66 @@ def run_backtest(cfg: ExperimentConfig, pred: pd.Series, segment: str = "test") 
         raise RuntimeError("回测产生的组合日报为空，拒绝输出空报告")
     positions = positions_to_frame(raw_positions)
     return BacktestResult(report_normal=report_normal, positions=positions)
+
+
+def _strategy_extras(
+    cfg: ExperimentConfig,
+    pred: pd.Series,
+    start_time: str,
+    end_time: str,
+) -> dict[str, Any]:
+    """按需给策略注入额外参数（目前只有 beta 目标权重策略需要）。"""
+    if cfg.strategy.class_ not in {"BetaTargetStrategy", "tidequant.strategy.BetaTargetStrategy"}:
+        return {}
+    from tidequant.beta import rolling_betas
+
+    symbols = _prediction_symbols(pred)
+    if not symbols:
+        raise RuntimeError("beta 目标权重策略需要预测信号里有标的")
+    warmup = int(cfg.strategy.kwargs.get("beta_window", 120))
+    fetch_start = (pd.Timestamp(start_time) - pd.Timedelta(days=int(warmup * 1.8))).strftime("%Y-%m-%d")
+    prices = _fetch_close_matrix(symbols, fetch_start, end_time)
+    bench = _fetch_close_series(cfg.backtest.benchmark, fetch_start, end_time)
+    betas = rolling_betas(prices, bench, window=warmup)
+    return {"betas": betas}
+
+
+def _prediction_symbols(pred: pd.Series) -> list[str]:
+    """从预测序列里取出标的代码。
+
+    index 可能是 ``(instrument, datetime)``，也可能是 ``(datetime, instrument)``
+    （项目里两种顺序都出现过）—— 优先按 level 的名字取，取不到再退回第一层。
+    """
+    index = pred.index
+    if isinstance(index, pd.MultiIndex):
+        names = list(index.names)
+        if "instrument" in names:
+            level = index.get_level_values(names.index("instrument"))
+        else:
+            level = index.get_level_values(0)
+    else:
+        level = index
+    return sorted({str(code) for code in level})
+
+
+def _fetch_close_matrix(symbols: list[str], start_time: str, end_time: str) -> pd.DataFrame:
+    """取一批标的的收盘价矩阵（复权价）。"""
+    from qlib.data import D
+
+    frame = D.features(symbols, ["$close"], start_time=start_time, end_time=end_time)
+    if frame.empty:
+        raise RuntimeError(f"beta 计算取不到价格数据（{start_time}~{end_time}）")
+    return frame["$close"].unstack(level=0).sort_index()
+
+
+def _fetch_close_series(symbol: str, start_time: str, end_time: str) -> pd.Series:
+    """取单个标的（通常是基准指数）的收盘价序列。"""
+    from qlib.data import D
+
+    frame = D.features([symbol], ["$close"], start_time=start_time, end_time=end_time)
+    if frame.empty:
+        raise RuntimeError(f"beta 计算取不到基准 {symbol} 的价格数据")
+    return frame["$close"].unstack(level=0).iloc[:, 0].sort_index()
 
 
 def positions_to_frame(raw_positions: Any) -> pd.DataFrame:
