@@ -228,6 +228,7 @@ class BetaTargetStrategy(BufferedTopkStrategy):
         beta_tolerance: float = 1e-4,
         beta_window: int = 120,
         max_weight: float = 0.10,
+        cash_buffer: float = 0.95,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -239,6 +240,8 @@ class BetaTargetStrategy(BufferedTopkStrategy):
         self.beta_window = int(beta_window)
         # 单票权重上限 —— 目标 beta 不可达时，防止权重全压到最低 beta 的几只票上
         self.max_weight = float(max_weight)
+        # 买入预算相对账面现金的比例（留出费用与成交失败的余量）
+        self.cash_buffer = float(cash_buffer)
         if not 0 < self.risk_degree <= 1:
             raise ValueError(f"risk_degree 必须落在 (0, 1]，收到 {risk_degree}")
 
@@ -344,7 +347,9 @@ class BetaTargetStrategy(BufferedTopkStrategy):
         # 买入：不足目标权重的补足
         # ⚠ 现金必须**逐笔递减** —— 用同一份现金快照会让每笔买入都能用满现金，
         #   现金变负 ⇒ 隐性杠杆 ⇒ 毛收益出现 -278% 这种荒谬数字。
-        remaining_cash = cash
+        # ⚠ 还要留出**费用与成交失败的余量**：卖出可能因涨跌停/停牌失败，
+        #   qlib 执行器并不会阻止透支，于是买入金额必须比账面现金更保守。
+        remaining_cash = cash * self.cash_buffer
         for code in desired:
             if not self.trade_exchange.is_stock_tradable(
                 stock_id=code,
