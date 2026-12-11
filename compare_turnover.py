@@ -54,7 +54,16 @@ def collect() -> dict[str, pd.DataFrame]:
 
 def main() -> None:
     frames = collect()
-    order = ["base(n_drop=5,1日)", "ndrop10", "hold5", "ndrop20", "label3", "label5"]
+    order = [
+        "base(n_drop=5,1日)",
+        "ndrop10",
+        "hold5",
+        "ndrop20",
+        "label3",
+        "hold5_rd08",
+        "hold5_rd06",
+        "beta08",
+    ]
     frames = {k: frames[k] for k in order if k in frames}
 
     summary = pd.DataFrame(
