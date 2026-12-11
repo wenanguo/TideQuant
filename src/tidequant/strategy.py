@@ -227,6 +227,7 @@ class BetaTargetStrategy(BufferedTopkStrategy):
         risk_degree: float = 1.0,
         beta_tolerance: float = 1e-4,
         beta_window: int = 120,
+        max_weight: float = 0.10,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -236,6 +237,8 @@ class BetaTargetStrategy(BufferedTopkStrategy):
         self.beta_tolerance = float(beta_tolerance)
         # beta_window 只用于**预计算** beta（回测前一步完成），策略本身不再需要
         self.beta_window = int(beta_window)
+        # 单票权重上限 —— 目标 beta 不可达时，防止权重全压到最低 beta 的几只票上
+        self.max_weight = float(max_weight)
         if not 0 < self.risk_degree <= 1:
             raise ValueError(f"risk_degree 必须落在 (0, 1]，收到 {risk_degree}")
 
@@ -257,7 +260,7 @@ class BetaTargetStrategy(BufferedTopkStrategy):
             pd.Timestamp(self.trade_calendar.get_step_time(self.trade_calendar.get_trade_step())[0])
         )
         values = np.array([float(betas_row.get(code, np.nan)) for code in buy], dtype=float)
-        solution = solve_target_weights(values, self.target_beta)
+        solution = solve_target_weights(values, self.target_beta, max_weight=self.max_weight)
         weights = solution.weights
         total = weights.sum()
         if total <= 0:
@@ -296,7 +299,7 @@ class BetaTargetStrategy(BufferedTopkStrategy):
 
         betas_row = self._beta_row(pd.Timestamp(trade_start_time))
         beta_values = np.array([float(betas_row.get(code, np.nan)) for code in desired], dtype=float)
-        solution = solve_target_weights(beta_values, self.target_beta)
+        solution = solve_target_weights(beta_values, self.target_beta, max_weight=self.max_weight)
         weights = solution.weights / solution.weights.sum() if solution.weights.sum() > 0 else None
         if weights is None:
             return TradeDecisionWO([], self)
@@ -339,6 +342,9 @@ class BetaTargetStrategy(BufferedTopkStrategy):
                 cash += trade_val - trade_cost
 
         # 买入：不足目标权重的补足
+        # ⚠ 现金必须**逐笔递减** —— 用同一份现金快照会让每笔买入都能用满现金，
+        #   现金变负 ⇒ 隐性杠杆 ⇒ 毛收益出现 -278% 这种荒谬数字。
+        remaining_cash = cash
         for code in desired:
             if not self.trade_exchange.is_stock_tradable(
                 stock_id=code,
@@ -355,11 +361,14 @@ class BetaTargetStrategy(BufferedTopkStrategy):
             )
             if not buy_price:
                 continue
-            buy_amount = min(need / buy_price, cash)
+            buy_amount = min(need / buy_price, remaining_cash / buy_price)
             if buy_amount <= 0:
                 continue
             factor = self.trade_exchange.get_factor(stock_id=code, start_time=trade_start_time, end_time=trade_end_time)
             buy_amount = self.trade_exchange.round_amount_by_trade_unit(buy_amount, factor)
+            if buy_amount <= 0:
+                continue
+            remaining_cash -= buy_amount * buy_price
             buy_order_list.append(
                 Order(
                     stock_id=code,

@@ -12,7 +12,7 @@ data:
   provider_uri: ~/.qlib/qlib_data/cn_data_pit
   region: cn
   universe: csi300
-  cache_dir: .tidequant/cache_beta08
+  cache_dir: .tidequant/cache_beta08fix
   kernels: 4
 
 handler:
@@ -46,6 +46,7 @@ strategy:
     hold_thresh: 5
     target_beta: 0.8
     beta_window: 120
+    max_weight: 0.15
 
 backtest:
   benchmark: SH000300

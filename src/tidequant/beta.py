@@ -69,6 +69,7 @@ def solve_target_weights(
     equal_weight: bool = True,
     max_iter: int = 50,
     tol: float = 1e-8,
+    max_weight: float | None = None,
 ) -> WeightSolution:
     """求满足目标组合 beta 的权重。
 
@@ -77,6 +78,10 @@ def solve_target_weights(
 
     做法：带两个等式约束（权重和、组合 beta）的最小二乘闭式解 + 负权重裁剪迭代
     （投影梯度式的交替求解）。目标不可达时返回最接近的可行解。
+
+    ⚠ ``max_weight``：单票权重上限。**必须有它** —— 目标 beta 不可达时（例如 A 股全是正 beta
+    而目标取 0），求解器会把权重全压到最低 beta 的那几只股票上，组合退化成「几只票」，
+    表现为某些年份暴涨（+133%）另一些年份暴跌（-47%）。
     """
     betas = np.asarray(betas, dtype=float)
     n = betas.size
@@ -105,7 +110,7 @@ def solve_target_weights(
             feasible = False
             break
         weights = weights - a_mat.T @ correction
-        weights = np.clip(weights, 0.0, None)
+        weights = _clip_and_renormalize(weights, max_weight)
         total = weights.sum()
         if total <= 0:
             weights = base.copy()
@@ -121,6 +126,33 @@ def solve_target_weights(
         target_beta=float(target_beta),
         feasible=feasible,
     )
+
+
+def _clip_and_renormalize(weights: np.ndarray, max_weight: float | None) -> np.ndarray:
+    """把权重裁剪到 ``[0, max_weight]`` 并重新归一化（带迭代分配）。"""
+    weights = np.clip(np.asarray(weights, dtype=float), 0.0, None)
+    if max_weight is None:
+        total = weights.sum()
+        return weights / total if total > 0 else weights
+    cap = float(max_weight)
+    if cap * weights.size < 1.0:
+        # 上限之和不足 1 ⇒ 约束不可满足，放宽为等权
+        return np.full(weights.size, 1.0 / weights.size)
+    for _ in range(20):
+        weights = np.clip(weights, 0.0, cap)
+        total = weights.sum()
+        if total <= 0:
+            return np.full(weights.size, 1.0 / weights.size)
+        if abs(total - 1.0) < 1e-12:
+            break
+        room = cap - weights
+        deficit = 1.0 - total
+        free = room > 1e-12
+        if not free.any():
+            break
+        weights[free] += deficit * room[free] / room[free].sum()
+    total = weights.sum()
+    return weights / total if total > 0 else np.full(weights.size, 1.0 / weights.size)
 
 
 def feasible_beta_range(betas: np.ndarray) -> tuple[float, float]:

@@ -103,3 +103,28 @@ def test_beta_target_strategy_is_configurable():
     assert strategy.target_beta == 0.8
     with pytest.raises(ValueError):
         BetaTargetStrategy(betas=betas, risk_degree=1.5, topk=2, signal=signal)
+
+
+def test_solve_weights_respects_max_weight_cap():
+    """单票权重上限：防止目标不可达时权重全压到最低 beta 的几只票上。"""
+    betas = np.linspace(1.2, 2.2, 20)
+    solution = solve_target_weights(betas, 0.0, max_weight=0.10)
+    assert solution.weights.max() <= 0.10 + 1e-6
+    assert solution.weights.sum() == pytest.approx(1.0, abs=1e-6)
+    # 不加上限时权重会向低 beta 标的集中（上限能拦住这种集中）
+    uncapped = solve_target_weights(betas, 0.0)
+    assert uncapped.weights.max() > solution.weights.max() + 1e-6
+
+
+def test_solve_weights_cap_too_small_falls_back_to_equal():
+    betas = np.array([1.0, 1.1, 1.2])
+    solution = solve_target_weights(betas, 0.5, max_weight=0.1)
+    np.testing.assert_allclose(solution.weights, np.full(3, 1 / 3), atol=1e-6)
+
+
+def test_solve_weights_with_cap_still_hits_reachable_target():
+    betas = np.array([0.6, 0.8, 1.0, 1.2, 1.4])
+    solution = solve_target_weights(betas, 1.0, max_weight=0.30)
+    assert solution.feasible
+    assert solution.achieved_beta == pytest.approx(1.0, abs=1e-3)
+    assert solution.weights.max() <= 0.30 + 1e-6
