@@ -370,7 +370,6 @@ def cost_sensitivity(
     for multiplier in multipliers:
         new_net = gross_returns - turnover_ratio * daily_rate * multiplier
         new_net = new_net.dropna()
-        years = len(new_net) / periods
         # ⚠ 年化用**算术**口径（mean × 238），与 qlib risk_analysis / 本项目其他指标一致；
         #   几何口径在高波动下会低 σ²/2（这里约 4 个百分点），会和别处对不上。
         annualized = float(new_net.mean() * periods)
