@@ -71,6 +71,7 @@ def main() -> None:
         ("hold5+rd0.7", "robust_pit_rd07"),
         ("hold5+rd0.6", "robust_pit_rd06"),
         ("hold5+topk10", "robust_pit_topk10"),
+        ("hold5+rd0.8+topk30", "robust_pit_topk30"),
         ("topk10+rd0.8", "robust_pit_topk10_rd08"),
     ):
         found = find_run(stem)
