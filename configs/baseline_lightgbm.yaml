@@ -41,7 +41,17 @@ strategy:
     # valid 段上 topk=20 的 IR 0.84 明显优于 topk=50 的 0.52。test 段未参与该选择。
     topk: 20
     n_drop: 5
-    hold_thresh: 1
+    # ↓↓ 以下两项是 2026-12 在**干净数据集**（cn_data_pit）上用 12 窗口 × 3 seed
+    #    的 walk-forward 检验选出来的（详见 docs/METHODOLOGY.md §16–§18）：
+    #
+    # hold_thresh=5（最短持有 5 天）：
+    #   换手 45.9% → 20.8%，交易成本拖累 10.72% → 4.75%，最差年份 -16.0% → -14.3%
+    # risk_degree=0.8（留 20% 现金）：
+    #   组合 beta 同比下降，最差年份 -14.3% → -12.9%、最差回撤 -33.0% → -29.4%，IR 1.698 → 1.749
+    #
+    # ⚠ 注意 n_drop 是「每次调仓卖出的股票数」，调**大**换手会暴增（n_drop=20 → 换手 96.7%）。
+    hold_thresh: 5
+    risk_degree: 0.8
 
 backtest:
   benchmark: SH000300
