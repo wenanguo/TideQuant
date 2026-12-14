@@ -309,3 +309,83 @@ def quantile_group_stats(layers: pd.DataFrame) -> dict[str, Any]:
         "top_bottom_win_rate": float((spread > 0).mean()) if len(spread) else None,
         "n_days": int(len(layers)),
     }
+
+
+def cost_sensitivity(
+    report_normal: pd.DataFrame,
+    multipliers: list[float] | None = None,
+    periods: int = 238,
+) -> dict[str, Any]:
+    """成本假设敏感性：**不重训**，用已有日报重算不同成本水平下的结果。
+
+    做法：把当日的「毛收益」与「交易成本」拆开，再按新的费率重算净值曲线。
+
+    - 当日换手额 = ``total_turnover`` 的日增量
+    - 当日成本率 = ``total_cost`` 的日增量 ÷ 当日换手额（即当前假设的综合费率）
+    - 毛日收益 = 净值日收益 + 当日成本 ÷ 前一日资产
+    - 新净日收益 = 毛日收益 − 当日换手额 ÷ 前一日资产 × 当前费率 × 倍数
+
+    参数
+    ----
+    report_normal : DataFrame
+        qlib 组合日报（需含 ``account``、``total_turnover``、``total_cost``）。
+    multipliers : list[float]
+        成本假设的倍数。``0`` = 零成本，``1`` = 当前假设，``2`` = 双倍成本。
+    periods : int
+        年化因子，默认 238（与 qlib ``risk_analysis`` 一致）。
+
+    返回
+    ----
+    dict
+        ``base_cost_rate``（当前综合费率）、``rows``（每个倍数的指标）。
+    """
+    if report_normal is None or report_normal.empty:
+        return {}
+    multipliers = multipliers if multipliers is not None else [0.0, 0.5, 1.0, 2.0, 3.0]
+
+    frame = report_normal.copy()
+    account = frame["account"].astype(float)
+    prev_account = account.shift(1)
+    turnover_amt = frame["total_turnover"].astype(float).diff()
+    cost_amt = frame["total_cost"].astype(float).diff()
+
+    valid = (prev_account > 0) & turnover_amt.notna() & (turnover_amt > 0)
+    if not valid.any():
+        return {}
+    implied_rate = float((cost_amt[valid].sum()) / turnover_amt[valid].sum())
+    # 逐日实际费率（某日成本为 0 时回退到全局费率，避免除零噪声）
+    daily_rate = (cost_amt / turnover_amt).where(valid, implied_rate).fillna(implied_rate)
+
+    net_returns = account.pct_change()
+    # 毛日收益 = 净日收益 + 当日成本占前一日资产的比例
+    gross_returns = net_returns + cost_amt / prev_account
+    turnover_ratio = turnover_amt / prev_account
+
+    bench = None
+    if "bench" in frame.columns:
+        # qlib 报告里的 ``bench`` 就是**日收益**序列（不是累计）
+        bench = frame["bench"].astype(float)
+
+    rows = []
+    for multiplier in multipliers:
+        new_net = gross_returns - turnover_ratio * daily_rate * multiplier
+        new_net = new_net.dropna()
+        years = len(new_net) / periods
+        # ⚠ 年化用**算术**口径（mean × 238），与 qlib risk_analysis / 本项目其他指标一致；
+        #   几何口径在高波动下会低 σ²/2（这里约 4 个百分点），会和别处对不上。
+        annualized = float(new_net.mean() * periods)
+        row: dict[str, Any] = {
+            "multiplier": float(multiplier),
+            "annualized_return": annualized,
+            "volatility": float(new_net.std() * (periods**0.5)),
+        }
+        if bench is not None:
+            bench_ret = bench.reindex(new_net.index).dropna()
+            aligned = new_net.reindex(bench_ret.index).dropna()
+            bench_aligned = bench_ret.reindex(aligned.index)
+            if len(aligned) > 20:
+                excess = aligned - bench_aligned
+                row["information_ratio"] = float(excess.mean() / excess.std() * (periods**0.5))
+                row["excess_annualized"] = float(excess.mean() * periods)
+        rows.append(row)
+    return {"base_cost_rate": implied_rate, "n_days": int(len(new_net)), "rows": rows}

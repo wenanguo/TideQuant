@@ -304,6 +304,35 @@ def attribute_command(
         typer.echo(f"  额外成本余量:     {out['extra_cost_headroom']:.4f}（在当前假设之上还能多付多少，买卖合计）")
 
 
+@app.command(name="cost-sensitivity")
+def cost_sensitivity_command(
+    run_id: str = typer.Argument(..., help="已完成的 run_id（读它的组合日报）"),
+    multipliers: str = typer.Option("0,0.5,1,2,3", "--multipliers", help="成本假设的倍数（1 = 当前假设）"),
+) -> None:
+    """成本假设敏感性：**不重训**，用已有日报重算不同成本水平下的结果。"""
+    import pandas as pd
+
+    from tidequant.analysis import cost_sensitivity
+    from tidequant.runs import run_root
+
+    run_dir = run_root() / run_id
+    report_path = run_dir / "report_normal.csv"
+    if not report_path.is_file():
+        raise typer.BadParameter(f"{run_id} 没有 report_normal.csv，无法做成本敏感性分析")
+    frame = pd.read_csv(report_path, index_col=0, parse_dates=True)
+    factors = [float(item) for item in multipliers.split(",") if item.strip()]
+    out = cost_sensitivity(frame, multipliers=factors)
+    if not out:
+        raise typer.BadParameter("日报数据不足，无法做成本敏感性分析")
+    typer.echo(f"run_id: {run_id}   样本: {out['n_days']} 天   当前综合费率: {out['base_cost_rate']:.4%}")
+    typer.echo("  倍数   年化收益   IR      超额年化")
+    for row in out["rows"]:
+        typer.echo(
+            f"  {row['multiplier']:>4.1f}   {row['annualized_return']:>+8.2%}   "
+            f"{row.get('information_ratio', float('nan')):>6.2f}   {row.get('excess_annualized', float('nan')):>+8.2%}"
+        )
+
+
 @app.command(name="nested")
 def nested_command(
     config: Path = typer.Argument(
