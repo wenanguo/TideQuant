@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from tidequant.analysis import layered_returns, quantile_group_stats, style_analysis, turnover_attribution
+from tidequant.analysis import (
+    cost_sensitivity,
+    layered_returns,
+    quantile_group_stats,
+    style_analysis,
+    turnover_attribution,
+)
 from tidequant.backtest import run_backtest
 from tidequant.config import ExperimentConfig
 from tidequant.dataset import (
@@ -140,6 +146,9 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
         style_factors = fetch_style_factors(cfg, segment="test")
         style_stats = style_analysis(pred, forward[1], style_factors)
         attribution = turnover_attribution(backtest_result.report_normal)
+        # ⚠ 成本敏感度**每次运行都算** —— 结论对成本假设的依赖必须和结论一起出现，
+        #   否则「年化 38%」会被当成承诺（0×/1×/2×/3× 一览）。
+        cost_curve = cost_sensitivity(backtest_result.report_normal)
 
     summary = build_summary(
         cfg,
@@ -152,6 +161,7 @@ def run_experiment(cfg: ExperimentConfig, root: Path | None = None) -> RunResult
             "layers": layer_stats,
             "style": style_stats,
             "attribution": attribution,
+            "cost_sensitivity": cost_curve,
         },
     )
     write_run_artifacts(

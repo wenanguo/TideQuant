@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import html
 import json
+import statistics
 from pathlib import Path
 from typing import Any
 
@@ -236,6 +237,33 @@ def _attribution_section(summary: dict) -> str:
         f" · 成本占毛收益 {_fmt(stats.get('cost_share_of_gross'), 3)}"
         f" · 额外成本余量 {_fmt(breakeven, 4)}"
         "</p>"
+    )
+
+
+def _cost_sensitivity_section(summary: dict) -> str:
+    """成本敏感度区块：结论对成本假设有多脆弱。"""
+    curve = summary.get("cost_sensitivity") or {}
+    rows_data = curve.get("rows") or []
+    if not rows_data:
+        return ""
+    body = "".join(
+        "<tr>"
+        f"<td>{row.get('multiplier'):.1f}×</td>"
+        f"<td class='num'>{_fmt(row.get('annualized_return'))}</td>"
+        f"<td class='num'>{_fmt(row.get('information_ratio'), 2)}</td>"
+        f"<td class='num'>{_fmt(row.get('excess_annualized'))}</td>"
+        "</tr>"
+        for row in rows_data
+    )
+    rate = curve.get("base_cost_rate")
+    return (
+        "<h2>成本敏感度</h2>"
+        "<p class='note'>同一回测在不同成本假设下的结果（0× = 零成本，1× = 当前假设）。"
+        "结论必须和它对成本假设的依赖一起读 —— 否则年化数字会被当成承诺。</p>"
+        f"<table><thead><tr><th>成本假设</th><th class='num'>年化收益</th>"
+        f"<th class='num'>IR</th><th class='num'>超额年化</th></tr></thead>"
+        f"<tbody>{body}</tbody></table>"
+        f"<p class='note'>当前综合费率 {_fmt(rate, 4)}（每次换手）· 样本 {curve.get('n_days', 0)} 天</p>"
     )
 
 
@@ -500,6 +528,7 @@ def render_run_report(run_dir: Path) -> str:
 {_style_section(summary)}
 
 {_attribution_section(summary)}
+{_cost_sensitivity_section(summary)}
 
 <details>
 <summary>配置明细</summary>
@@ -557,6 +586,27 @@ def render_sweep_report(summary: dict, curves: dict[str, dict] | None = None) ->
         for key in row.get("params", {}):
             if key not in param_keys:
                 param_keys.append(key)
+
+    # ⚠ 用 IR 排序时的已知偏差：IR 的分母惩罚低波动，会偏好**高换手**组合，
+    #   而净口径下高换手常常更差（见 METHODOLOGY §20）⇒ 必须提示同时看换手列。
+    turnover_warning = ""
+    if select_by in {"information_ratio", "gross_information_ratio"} and results:
+        best_row = results[0]
+        best_turnover = (best_row.get("portfolio") or {}).get("avg_turnover")
+        turnovers = [
+            float((row.get("portfolio") or {}).get("avg_turnover"))
+            for row in results
+            if isinstance((row.get("portfolio") or {}).get("avg_turnover"), (int, float))
+        ]
+        if best_turnover is not None and turnovers:
+            median = float(statistics.median(turnovers))
+            if float(best_turnover) > median * 1.3:
+                turnover_warning = (
+                    f"<div class='warning'>本次按 {_esc(SWEEP_METRIC_LABELS.get(select_by, select_by))} 排序，"
+                    f"而选中的组合换手率 {_fmt(best_turnover, 3)} 明显高于中位数 {_fmt(median, 3)}。"
+                    "IR 的分母惩罚低波动，因此会系统性偏好高换手组合 —— 而净口径下高换手常常更差。"
+                    "请务必同时检查「日均换手率」这一列，必要时改用净收益选参。</div>"
+                )
 
     best = {}
     for key in metric_keys:
@@ -616,6 +666,7 @@ def render_sweep_report(summary: dict, curves: dict[str, dict] | None = None) ->
   · {_esc(summary.get("model_note", ""))}
 </div>
 {warning}
+{turnover_warning}
 <h2>结果</h2>
 {table}
 {("<h2>各组合净值曲线</h2>" + figures) if figures else ""}
