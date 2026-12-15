@@ -60,6 +60,17 @@ def run(
         for key, value in result.summary.get(section, {}).items():
             typer.echo(f"  {section}.{key}: {value}")
 
+    # 成本敏感度体检：结论必须和它对成本假设的依赖一起出现
+    curve = (result.summary.get("cost_sensitivity") or {}).get("rows") or []
+    if curve:
+        typer.echo("  成本敏感度（0× = 零成本，1× = 当前假设）:")
+        for row in curve:
+            typer.echo(
+                f"    {row['multiplier']:>4.1f}×  年化 {row['annualized_return']:>+8.2%}  "
+                f"IR {row.get('information_ratio', float('nan')):>6.2f}  "
+                f"超额 {row.get('excess_annualized', float('nan')):>+8.2%}"
+            )
+
 
 @app.command(name="report")
 def report_command(
@@ -147,6 +158,14 @@ def sweep_command(
         typer.echo(f"最优组合: {result.best['params']}")
         for key, value in (result.best.get("portfolio") or {}).items():
             typer.echo(f"  {key}: {value}")
+        # ⚠ 用 IR 排序时会偏好高换手组合（IR 的分径惩罚低波动）—— 提醒看换手
+        if cfg.sweep.select_by in {"information_ratio", "gross_information_ratio"}:
+            turnover = (result.best.get("portfolio") or {}).get("avg_turnover")
+            if isinstance(turnover, (int, float)):
+                typer.echo(
+                    f"  ⚠ 按 IR 排序会系统性偏好高换手组合（当前最优组合换手 {turnover:.1%}）—— "
+                    "请同时看 avg_turnover；净口径下高换手常常更差。"
+                )
 
 
 @app.command(name="compare")

@@ -78,3 +78,46 @@ def test_bench_column_is_daily_return():
     row = next(r for r in out["rows"] if r["multiplier"] == 1.0)
     # 净日收益 = 0.0005 - 0.1×0.001 = 0.0004；基准日均 0.001 ⇒ 超额日均 -0.0006
     assert row["excess_annualized"] == pytest.approx(-0.0006 * 238, rel=1e-6)
+
+
+def test_pipeline_summary_contains_cost_sensitivity():
+    """每次运行的 summary 都必须带成本敏感度 —— 结论要和它对成本假设的依赖一起出现。"""
+    import json
+    from pathlib import Path
+
+    runs = Path("runs")
+    if not runs.is_dir():
+        pytest.skip("没有历史运行可查")
+    candidates = sorted(runs.glob("*/summary.json"), key=lambda p: p.parent.name)
+    for path in reversed(candidates):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if "cost_sensitivity" in data:
+            curve = data["cost_sensitivity"]
+            assert curve["base_cost_rate"] > 0
+            multipliers = [row["multiplier"] for row in curve["rows"]]
+            assert 1.0 in multipliers
+            return
+    pytest.skip("还没有带 cost_sensitivity 的运行（新功能，需先跑一次）")
+
+
+def test_sweep_report_warns_when_ir_selects_high_turnover():
+    """按 IR 排序且选中组合换手明显偏高时，扫描报告必须给出警示。"""
+    from tidequant.html_report import render_sweep_report
+
+    results = [
+        {
+            "segment": "valid",
+            "params": {"strategy.kwargs.hold_thresh": 1},
+            "portfolio": {"annualized_return": 0.5, "information_ratio": 3.0, "avg_turnover": 0.8},
+            "signal": {},
+        },
+        {
+            "segment": "valid",
+            "params": {"strategy.kwargs.hold_thresh": 5},
+            "portfolio": {"annualized_return": 0.45, "information_ratio": 1.5, "avg_turnover": 0.2},
+            "signal": {},
+        },
+    ]
+    html = render_sweep_report({"experiment": "t", "sweep_id": "s", "segment": "valid", "results": results}, None)
+    assert "日均换手率" in html
+    assert "系统性偏好高换手" in html

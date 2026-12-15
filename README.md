@@ -801,6 +801,13 @@ strategy:
 基线配置已固化：`configs/baseline_lightgbm.yaml` 现在带 `hold_thresh: 5` + `risk_degree: 0.8`，
 并在注释里写清每个参数的来历。
 
+**而且已固化为默认行为**（不再依赖人记得看）：
+
+- 每次 `tq run` 都会输出**成本敏感度**（0×/1×/2×/3×），并写进 `summary.json`
+  与 HTML 报告页 —— 结论与它对成本假设的依赖一起出现；
+- sweep 按 **IR** 排序且选中组合换手明显偏高时，**报告页与 CLI 会主动警示**
+  （IR 的分母惩罚低波动 ⇒ 会偏好高换手，而净口径下高换手常常更差）。
+
 ### 嵌套选参：valid 选参值不值？
 
 12 窗口 × 网格（topk × hold_thresh）× valid 选参 → test 只评一次：
