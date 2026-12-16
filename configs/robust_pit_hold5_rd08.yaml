@@ -12,7 +12,7 @@ data:
   provider_uri: ~/.qlib/qlib_data/cn_data_pit
   region: cn
   universe: csi300
-  cache_dir: .tidequant/cache_rd08
+  cache_dir: .tidequant/cache
   kernels: 4
 
 handler:
