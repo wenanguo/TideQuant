@@ -323,6 +323,27 @@ def attribute_command(
         typer.echo(f"  额外成本余量:     {out['extra_cost_headroom']:.4f}（在当前假设之上还能多付多少，买卖合计）")
 
 
+@app.command(name="cache")
+def cache_command(
+    clean: bool = typer.Option(False, "--clean", help="清理缓存（只保留最大的一个目录）"),
+    keep: int = typer.Option(1, "--keep", help="--clean 时保留几个缓存目录"),
+) -> None:
+    """查看/清理 qlib 特征缓存（可随时重建，慢一点但结果相同）。"""
+    from tidequant.data.cache_admin import clean_caches, scan_caches
+
+    entries = scan_caches()
+    if not entries:
+        typer.echo("没有缓存目录")
+        return
+    total = sum(item.size for item in entries)
+    typer.echo(f"缓存目录 {len(entries)} 个，合计 {total / 1024**3:.2f} GB")
+    for item in entries:
+        typer.echo(f"  {item.size_text:>10}  {item.n_files:>6} 文件  {item.path.name}")
+    if clean:
+        removed, freed = clean_caches(keep=max(keep, 0))
+        typer.echo(f"已删除 {removed} 个目录，释放 {freed / 1024**3:.2f} GB")
+
+
 @app.command(name="cost-sensitivity")
 def cost_sensitivity_command(
     run_id: str = typer.Argument(..., help="已完成的 run_id（读它的组合日报）"),

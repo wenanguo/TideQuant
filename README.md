@@ -501,6 +501,8 @@ uv run tq report          # 给历史 run 补生成 HTML 报告 + 重建索引�
 | `tq style <run_id>` | 中性化检验（alpha 是否只是风格代理） | — |
 | `tq attribute <run_id>` | 换手归因（收益拆成 市场/alpha/成本） | — |
 | `tq nested <config>` | 嵌套参数搜索（窗口内选参 → test 评估） | `--override` |
+| `tq cost-sensitivity <run_id>` | 成本假设敏感性（不重训，用日报重算） | `--multipliers` |
+| `tq cache` | 查看/清理 qlib 特征缓存（可随时重建） | `--clean` `--keep` |
 | `tq sweep <config>` | 参数扫描（valid 段） | `--override` |
 | `tq compare` | 多 run 横向对比 | `--runs id1,id2` |
 | `tq list` | 列出历史运行 | — |
@@ -760,6 +762,26 @@ strategy:
     n_drop: 5
     hold_thresh: 5      # 降换手
     risk_degree: 0.8    # 降 beta
+```
+
+### 缓存目录（`.tidequant/`）怎么管理
+
+`.tidequant/cache/qlib_cache` 是 **qlib 的特征表达式缓存**
+（Alpha158 的表达式 × 全部标的 × 日期区间），一个典型的 csi300 数据集约 **2.9 GB**。
+它是**可随时重建**的（慢一点，结果相同），所以是最适合被清理的东西。
+
+⚠ **踩过的坑**：并行跑实验时曾给每个配置配独立的 `cache_dir`，
+结果**同一份特征缓存被复制了 17 份 ⇒ 47 GB**（实测）。
+现在所有配置**共用 `.tidequant/cache`**：
+
+- 缓存键里含**日期区间**，不同窗口写不同文件 ⇒ 并发运行安全；
+- 同一键的缓存内容是**确定的** ⇒ 并发写不会产生错误内容
+  （实测：两个相同区间的 run 并发跑，结果与单独跑完全一致）；
+- 真正的约束是**内存**（本机只有 3 GB 可用 ⇒ 串行更稳）。
+
+```bash
+tq cache              # 看各缓存目录的体积与文件数
+tq cache --clean      # 只保留最大的一个目录
 ```
 
 ### 仓位与持仓数敏感度（2 seed 子集，12 窗口）
