@@ -26,7 +26,7 @@ qlib 提供内核（数据、特征表达式、模型、撮合回测、风险指
 |---|---|---|
 | Python 3.12 | `uv python pin 3.12` | uv 会自动下载 |
 | uv | `uv --version` | 见 uv 官网 |
-| qlib 样例数据 | 目录 `~/.qlib/qlib_data/cn_data` 存在且有 `calendars/day.txt` | 本项目**不提供下载**（见文末） |
+| qlib 数据集 | 目录 `~/.qlib/qlib_data/cn_data_pit` 存在且有 `calendars/day.txt` | `scripts/reproduce.sh data` 可从 AKShare 构建（需网络） |
 
 安装依赖：
 
@@ -44,11 +44,15 @@ uv sync --locked      # 严格按 uv.lock 安装，不重新解析
 自检：
 
 ```bash
-uv run tq doctor
+uv run tq doctor --config configs/baseline_lightgbm.yaml
 ```
 
 输出逐项列出 Python 版本、pyqlib/mlflow 版本、provider 目录、交易日历、股票池、标的数量。
 **任何一项 FAIL 就先别往下跑** —— 后面所有数字都会是错的。
+
+> ⚠ 数据集必须是 **`cn_data_pit`**（单一来源 + point-in-time 因子）。
+> 旧的 `cn_data`（混合来源、有日历错位）**结论已作废**，详见 METHODOLOGY §14。
+> 没有它就跑 `scripts/reproduce.sh data` 建一个。
 
 ---
 
@@ -95,25 +99,33 @@ docs/               方法论文档、设计文档、实施计划
 
 ## 3.5 数据更新（把数据补到最新）
 
-本机数据是 2020-09-25 的快照，落后约 6 年。
+数据在 `~/.qlib/qlib_data/cn_data_pit`（单一来源 + point-in-time 因子）。
+要补到最新、或从零重建：
 
 ```bash
 uv sync --extra data           # 安装 baostock / akshare
 uv run tq data status          # 体检：落后多少天
 uv run tq data sources --probe # 渠道 + 连通性实测
-uv run tq data fetch --provider akshare --start 2020-09-26
-uv run tq data sync --yes      # 增量写回 qlib（自动备份）
-uv run tq data verify
+
+# 增量补（已有原始层）
+uv run tq data fetch --provider akshare_pit --universe csi300 --start <上次截止日>
+uv run tq data sync --provider akshare_pit --provider-dir ~/.qlib/qlib_data/cn_data_pit --yes
+uv run tq data verify --provider-dir ~/.qlib/qlib_data/cn_data_pit
+
+# 从零重建（慢，需网络）
+scripts/reproduce.sh data
 ```
 
 `fetch` 只写原始层（`~/.qlib/tidequant_raw/`），不动 qlib 目录；`sync` 才写且需 `--yes`。
-默认用**后复权**（历史价格不随新数据改变），增量安全。
+⚠ 因子是 **point-in-time** 的（只累计该日之前的分红）—— **不要用 AKShare 的 `hfq` 直接当复权价**，
+它的价格水平含未来分红信息。
+⚠ 数据变了之后旧缓存会返回过期数据，`sync` 会自动清空缓存。
 
 ## 4. 命令速查
 
 | 命令 | 干什么 | 什么时候用 |
 |---|---|---|
-| `tq doctor` | 环境与数据自检 | 每次换机器/换数据后 |
+| `tq doctor` | 环境与数据自检（`--config` 按配置检查） | 每次换机器/换数据后 |
 | `tq run <config>` | 跑一次完整实验 | 得到一个可复现的结果 |
 | `tq report` | 补生成 HTML 报告 + 重建索引 | 指标口径变更后重算历史结果 |
 | `tq list` | 历史运行列表（终端表格） | 想快速比一比 |
@@ -124,7 +136,10 @@ uv run tq data verify
 | `tq layer <run_id>` | 分层检验（信号是否单调可分层） | 检查信号质量 |
 | `tq style <run_id>` | 中性化检验（是否只是风格代理） | 排查 alpha 来源 |
 | `tq attribute <run_id>` | 换手归因（收益拆成 市场/alpha/成本） | 搞清楚在赚什么钱 |
-| `tq data ...` | 数据体检 / 抓取 / 增量同步 | 数据落后了 |
+| `tq data ...` | 数据体检 / 抓取 / 增量同步 / 审计 | 数据落后了或换源了 |
+| `tq cost-sensitivity <run_id>` | 成本假设敏感性（不重训） | 想知道结论有多脆弱 |
+| `tq nested <config>` | 嵌套参数搜索（窗口内选参 → test 评估） | 检验选参是否真的有用 |
+| `tq cache` | 查看/清理 qlib 特征缓存 | 磁盘吃满时 |
 
 带 `<run_id>` 的命令读存档的产物，**不重训**（秒级）。
 
@@ -201,7 +216,9 @@ uv run ruff format --check .
 | 现象 | 原因 / 处理 |
 |---|---|
 | `uv sync` 报 pypi 超时 | `uv sync --offline`（缓存里通常都有） |
-| `tq doctor` 报 provider 缺失 | 需要 `~/.qlib/qlib_data/cn_data`，本项目不提供下载 |
+| `tq doctor` 报 provider 缺失 | 需要 `~/.qlib/qlib_data/cn_data_pit`；跑 `scripts/reproduce.sh data` 构建 |
+| 数字和文档对不上 | 检查 `summary.json` 的 `provider_uri` —— 旧数据集的结论已作废 |
+| 磁盘被 `.tidequant/` 吃满 | 别给每个实验配独立 `cache_dir`；`tq cache --clean` |
 | 跑一次很久 | Alpha158 特征计算是大头；有缓存后约 3 分钟 |
 | `tq robust` 跑着跑着 OOM | 已按窗口隔离子进程；别把 `data.kernels` 调回默认核数 |
 | 组合日报最后一天不在结果里 | 数据末日没有次日价格，无法成交，回测自动回退一天 |
@@ -213,6 +230,8 @@ uv run ruff format --check .
 
 ## 9. 下一步
 
+- 想看**日常怎么操作**（任务手册 / 故障排查 / 目录说明）→ [OPERATIONS.md](OPERATIONS.md)
 - 想理解每个检验的原理与纪律 → [METHODOLOGY.md](METHODOLOGY.md)
+- 想复现具体结论 → [REPRODUCE.md](REPRODUCE.md)
 - 想看设计与取舍 → `docs/superpowers/specs/`
 - 已知边界：只做日频 A 股离线研究，无实盘；自定义特征未实现；风格代理是价量近似

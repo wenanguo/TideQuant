@@ -51,6 +51,7 @@ class SyncResult:
 
     provider_dir: Path
     symbols: int = 0
+    synced_symbols: list[str] = field(default_factory=list)
     rows_written: int = 0
     calendar_added: int = 0
     backed_up: list[str] = field(default_factory=list)
@@ -321,6 +322,7 @@ def sync_provider(
             if not dry_run:
                 write_field(path, start_index, values[field_name])
         result.symbols += 1
+        result.synced_symbols.append(symbol)
         result.rows_written += len(dates)
 
         start_day, end_day = next(d for d in dates_aligned if d), next(d for d in reversed(dates_aligned) if d)
