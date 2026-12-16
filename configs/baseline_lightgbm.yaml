@@ -4,7 +4,11 @@ experiment:
   seed: 42
 
 data:
-  provider_uri: null
+  # ⚠ 规范数据集：**单一来源 + point-in-time 因子**（见 docs/METHODOLOGY.md §14）
+  #   - 原始层：~/.qlib/tidequant_raw/akshare_pit
+  #   - 由 `tq data fetch/sync` 构建（scripts/reproduce.sh 的 data 阶段）
+  #   - 不要用旧的 cn_data（混合来源 + 日历错位，历史结论已作废）
+  provider_uri: ~/.qlib/qlib_data/cn_data_pit
   region: cn
   universe: csi300
   cache_dir: .tidequant/cache

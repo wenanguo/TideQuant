@@ -14,7 +14,7 @@ qlib 提供内核（数据 / 特征 / 模型 / 回测 / 风险指标），本项
 
 ```bash
 uv sync                                        # 安装依赖（首次）
-uv run tq doctor                               # 自检：依赖 + 本地数据 + 可用内存
+uv run tq doctor --config configs/baseline_lightgbm.yaml   # 自检：依赖 + 数据 + 可用内存
 uv run tq run configs/baseline_lightgbm.yaml   # 跑一次完整实验（约 3 分钟）
 # 浏览器打开 runs/index.html 看结果
 ```
@@ -22,8 +22,12 @@ uv run tq run configs/baseline_lightgbm.yaml   # 跑一次完整实验（约 3 �
 想一次跑完整条流程、并逐条核对所有结论：
 
 ```bash
-scripts/reproduce.sh        # 6 个阶段，约 55 分钟
+scripts/reproduce.sh        # 7 个阶段，约 80 分钟
+scripts/reproduce.sh data   # 首次：构建规范数据集 cn_data_pit（需要网络，40-60 分钟）
 ```
+
+> ⚠ 当前所有结论都基于 **`cn_data_pit`**（单一来源 + point-in-time 因子）。
+> 旧的 `cn_data`（混合来源、有日历错位）**结论已作废** —— 详见 METHODOLOGY §14。
 
 每个结论对应哪条命令、应该看到什么数字，见 [docs/REPRODUCE.md](docs/REPRODUCE.md)。
 
@@ -34,14 +38,20 @@ scripts/reproduce.sh        # 6 个阶段，约 55 分钟
 ### 第 0 步：确认环境与数据
 
 ```bash
-uv run tq doctor
+uv run tq doctor --config configs/baseline_lightgbm.yaml
 ```
 
 输出逐项列出 Python 版本、pyqlib/mlflow 版本、provider 目录、交易日历、股票池、标的数量。
 任何一项 `FAIL` 时命令以退出码 1 结束 —— **先修好再往下走**。
+（`--config` 会按配置里的数据目录检查；不加则检查默认的 `cn_data`。）
 
-数据来自本机 `~/.qlib/qlib_data/cn_data`（A 股日频 3875 只，1999-11-10 ~ 2020-09-25，含 `csi100 / csi300 / csi500 / all` 池）。
-本项目**不含任何数据下载逻辑**，也不会联网取数。换机器时需要自行准备这份数据。
+数据来自本机 `~/.qlib/qlib_data/cn_data_pit`（**规范数据集**：单一来源 + point-in-time 因子，
+A 股日频，csi300 成分股，1999-11 ~ 2026-12）。
+本项目**不含任何数据下载逻辑**；但提供了 `tq data fetch/sync` 可从 AKShare 构建它：
+
+```bash
+scripts/reproduce.sh data   # 抓取 → 同步 → 校验 → 审计（需网络）
+```
 
 ### 第 1 步：改配置
 
@@ -589,11 +599,13 @@ uv run ruff format --check .
 | 现象 | 原因与处理 |
 |---|---|
 | `uv sync` 报 `Failed to fetch https://pypi.org/simple/...` | 网络不通。用 `uv sync --offline`（缓存里通常都有）；加新依赖时才必须联网 |
-| `tq doctor` 报 provider 目录缺失 | 需要本机有 `~/.qlib/qlib_data/cn_data`；本项目不提供下载 |
+| `tq doctor` 报 provider 目录缺失 | 需要规范数据集 `~/.qlib/qlib_data/cn_data_pit`；跑 `scripts/reproduce.sh data` 构建（或用 `--config` 检查别的目录） |
 | 跑一次要好几分钟 | Alpha158 特征计算 + LightGBM 训练是大头；特征缓存后约 3 分钟（实测 179 秒） |
 | `tq run` 报未知配置路径 | `--override` 只能覆盖已存在的项，且不能改列表元素 —— 改 YAML |
 | 组合日报最后一天不在结果里 | 数据最后一个交易日没有次日价格，无法成交，回测区间自动回退一天 |
 | 扫描结果不敢用 | 确认扫描区间是 `valid`；`--include-test` 的结果不是样本外结论 |
+| 磁盘被 `.tidequant/` 吃满 | 别给每个实验配独立 `cache_dir`（会复制 N 份）；`tq cache --clean` |
+| robustness 跑到一半崩 | 内存不足（本机只有约 3 GB 可用）⇒ 串行跑，别并发多个配置 |
 
 ---
 

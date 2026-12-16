@@ -16,11 +16,23 @@ app = typer.Typer(no_args_is_help=True, help="TideQuant：基于 qlib 的量化�
 
 
 @app.command()
-def doctor() -> None:
+def doctor(
+    config: Path | None = typer.Option(
+        None, "--config", help="按这个配置检查数据目录（默认检查 ~/.qlib/qlib_data/cn_data）"
+    ),
+) -> None:
     """检查运行环境与本地数据可用性。"""
     from tidequant.runtime import DEFAULT_PROVIDER_URI
 
-    results = check_environment(DEFAULT_PROVIDER_URI)
+    provider_uri = DEFAULT_PROVIDER_URI
+    if config is not None:
+        from tidequant.config import load_config
+
+        cfg = load_config(config)
+        provider_uri = Path(cfg.data.provider_uri or DEFAULT_PROVIDER_URI).expanduser()
+        typer.echo(f"配置文件: {config}")
+
+    results = check_environment(provider_uri)
     for item in results:
         typer.echo(f"[{'ok' if item.ok else 'FAIL'}] {item.name}: {item.detail}")
     if not all(item.ok for item in results):
