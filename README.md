@@ -30,6 +30,7 @@ scripts/reproduce.sh data   # 首次：构建规范数据集 cn_data_pit（需�
 > 旧的 `cn_data`（混合来源、有日历错位）**结论已作废** —— 详见 METHODOLOGY §14。
 
 每个结论对应哪条命令、应该看到什么数字，见 [docs/REPRODUCE.md](docs/REPRODUCE.md)。
+日常操作（做任务、排障、维护）见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
 ---
 
@@ -913,6 +914,8 @@ uv run tq attribute <run_id>        # 读组合日报，不用重训
 | 文档 | 内容 |
 |---|---|
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | **新人上手指南**：环境、5 分钟跑通、命令速查、结果怎么读 |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | **操作手册**：日常任务手册、产物怎么读、故障排查、维护、纪律与禁忌 |
+| [docs/REPRODUCE.md](docs/REPRODUCE.md) | **复现指南**：每条结论对应哪条命令、应该看到什么数字 |
 | [docs/METHODOLOGY.md](docs/METHODOLOGY.md) | **完整方法论**：口径、纪律、每个检验的原理与已知边界 |
 | [docs/superpowers/specs/2026-12-08-data-update-design.md](docs/superpowers/specs/2026-12-08-data-update-design.md) | **数据更新模块设计**：渠道调研、qlib 二进制格式、复权口径 |
 

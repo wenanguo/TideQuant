@@ -13,7 +13,12 @@ from tidequant.data.raw_store import (
     write_bars,
     write_constituents,
 )
-from tidequant.data.status import check_provider, default_provider_dir, summarize
+from tidequant.data.status import (
+    canonical_provider_dir,
+    check_provider,
+    default_provider_dir,
+    summarize,
+)
 from tidequant.data.sync import dump_manifest, sync_provider, verify_provider
 
 data_app = typer.Typer(no_args_is_help=True, help="数据体检 / 抓取 / 增量同步到 qlib 格式")
@@ -21,10 +26,14 @@ data_app = typer.Typer(no_args_is_help=True, help="数据体检 / 抓取 / 增�
 
 @data_app.command("status")
 def status_command(
-    provider_dir: Path = typer.Option(None, "--provider-dir", help="qlib 数据目录（默认 ~/.qlib/qlib_data/cn_data）"),
+    provider_dir: Path = typer.Option(
+        None,
+        "--provider-dir",
+        help="qlib 数据目录（默认：规范数据集 ~/.qlib/qlib_data/cn_data_pit）",
+    ),
 ) -> None:
     """体检现有数据：覆盖区间、标的数、缺失情况。"""
-    target = Path(provider_dir) if provider_dir else default_provider_dir()
+    target = Path(provider_dir) if provider_dir else canonical_provider_dir()
     result = check_provider(target)
     typer.echo(summarize(result))
     if result.stale_days().days > 30:
@@ -181,6 +190,18 @@ def sync_command(
             },
         )
         typer.echo(f"清单: {manifest}")
+        # ⚠ 写一份**标的清单**（不是个数）—— 用来体检「目录里有没有非本次口径的残留数据」。
+        #   典型场景：从旧数据集复制目录后同步 ⇒ features/ 里会留着几千只旧口径的股票。
+        #   语义 = 「本数据集里属于本口径的标的」⇒ 与已有清单**取并集**（不覆盖）。
+        symbol_list = target / "tidequant_synced_symbols.txt"
+        existing = set()
+        if symbol_list.is_file():
+            existing = {
+                line.strip().lower() for line in symbol_list.read_text(encoding="utf-8").splitlines() if line.strip()
+            }
+        merged = existing | {s.lower() for s in result.synced_symbols}
+        symbol_list.write_text("\n".join(sorted(merged)) + "\n", encoding="utf-8")
+        typer.echo(f"标的清单: {symbol_list}（{len(merged)} 只）")
 
 
 @data_app.command("verify")
