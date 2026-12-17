@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -13,20 +14,37 @@ from fastapi import FastAPI
 
 from tidequant.data.status import canonical_provider_dir
 from tidequant.runtime import check_environment
+from tidequant.web.api import build_api_router
+from tidequant.web.jobs import JobQueue
 
 
 def create_app(
     jobs_dir: Path | None = None,
     runs_root: Path | None = None,
+    configs_dir: Path | None = None,
 ) -> FastAPI:
-    """构造 FastAPI 应用。
+    """构造 FastAPI 应用。"""
+    configs = Path(configs_dir) if configs_dir is not None else Path.cwd() / "configs"
+    runs = Path(runs_root) if runs_root is not None else Path.cwd() / "runs"
+    jobs = Path(jobs_dir) if jobs_dir is not None else Path.cwd() / ".tidequant" / "web" / "jobs"
 
-    ``jobs_dir`` / ``runs_root`` 留作后续任务（任务队列、实验列表）使用，
-    这里只保存，不做处理。
-    """
-    app = FastAPI(title="TideQuant")
-    app.state.jobs_dir = Path(jobs_dir) if jobs_dir is not None else Path.cwd() / ".tidequant" / "web" / "jobs"
-    app.state.runs_root = Path(runs_root) if runs_root is not None else Path.cwd() / "runs"
+    # 子进程从仓库根跑，configs/a.yaml 这类相对路径才能解析
+    queue = JobQueue(jobs, cwd=configs.parent)
+    queue.load_existing()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        await queue.start()
+        try:
+            yield
+        finally:
+            await queue.stop()
+
+    app = FastAPI(title="TideQuant", lifespan=lifespan)
+    app.state.jobs_dir = jobs
+    app.state.runs_root = runs
+    app.state.configs_dir = configs
+    app.state.queue = queue
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -35,4 +53,5 @@ def create_app(
         checks = [{"name": item.name, "ok": item.ok, "detail": item.detail} for item in results]
         return {"checks": checks, "ok": all(item.ok for item in results)}
 
+    app.include_router(build_api_router(queue, runs, configs))
     return app
