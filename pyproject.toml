@@ -24,6 +24,14 @@ tq = "tidequant.cli:main"
 # 数据更新模块的渠道依赖（uv sync --extra data 安装）
 data = ["baostock>=0.8.8", "akshare>=1.16"]
 
+# Web 界面（uv sync --extra web 安装）
+# ⚠ fastapi/uvicorn 目前只是 mlflow 的可选 extra（gateway/genai），
+#   一次干净的 uv sync 可能就没有 —— 必须显式声明。
+web = [
+    "fastapi>=0.115,<1",
+    "uvicorn>=0.30,<1",
+]
+
 [dependency-groups]
 dev = ["pytest", "pytest-timeout", "ruff"]
 
