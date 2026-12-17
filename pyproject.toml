@@ -33,7 +33,7 @@ web = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "pytest-timeout", "ruff"]
+dev = ["pytest", "pytest-timeout", "pytest-asyncio", "ruff"]
 
 [build-system]
 # 用 uv 自带的构建后端：不需要从 PyPI 下载构建依赖，
@@ -45,11 +45,19 @@ build-backend = "uv_build"
 testpaths = ["tests"]
 markers = ["slow: 端到端慢测试，默认不运行"]
 addopts = "-m 'not slow'"
+# Web 任务队列的测试是 async 的；auto 模式让它们真的被收集执行
+# （没有 pytest-asyncio 时 async 测试会被静默跳过 —— 看起来「通过」其实没跑）
+asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
 src = ["src", "tests"]
+
+[tool.ruff.format]
+# ruff 0.17 会重排 Markdown 里的 Python 代码块；docs/ 下是设计文档与实施计划，
+# 里面的代码块是**示意**（保持紧凑便于阅读），不应被自动重排。
+exclude = ["docs/**/*.md", "*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
