@@ -162,3 +162,32 @@ def test_default_command_prefix_uses_current_interpreter(tmp_path):
     q = JobQueue(tmp_path / "jobs")
     assert q.command_prefix[0] == sys.executable
     assert q.command_prefix[1:] == ["-m", "tidequant"]
+
+
+@pytest.mark.asyncio
+async def test_spawn_failure_fails_job_and_worker_survives(tmp_path):
+    """子进程起不来（可执行文件不存在）时：任务必须变 failed，worker 不能死。
+
+    否则一次坏任务会让整个队列永久停止，后续任务永远排队。
+    """
+    q = _queue(tmp_path, ["definitely-not-a-real-executable-xyz"])
+    await q.start()
+    try:
+        bad = await q.submit("run", "configs/a.yaml")
+        for _ in range(100):
+            if q.get(bad.id).status in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.05)
+        assert q.get(bad.id).status == "failed"
+        assert q.get(bad.id).note  # 必须说明原因
+
+        # worker 还活着：后续任务能正常跑完
+        q.command_prefix = [sys.executable, "-c", "pass"]
+        good = await q.submit("run", "configs/b.yaml")
+        for _ in range(100):
+            if q.get(good.id).status in {"succeeded", "failed"}:
+                break
+            await asyncio.sleep(0.05)
+        assert q.get(good.id).status == "succeeded"
+    finally:
+        await q.stop()

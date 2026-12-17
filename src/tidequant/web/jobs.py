@@ -237,6 +237,8 @@ class JobQueue:
             await asyncio.wait_for(worker, timeout=max(self.poll_interval * 20, 1.0))
         except (TimeoutError, asyncio.CancelledError):
             worker.cancel()
+        except Exception:  # noqa: BLE001 - worker 已死时不要让 stop() 抛出去
+            pass
 
     async def _run_loop(self) -> None:
         # 绑到局部变量：stop() 会把 self._queue 置 None，不能每轮重新读
@@ -250,7 +252,13 @@ class JobQueue:
             job = self._jobs.get(job_id)
             if job is None or job.status != "queued":
                 continue  # 排队期间被取消了
-            await self._execute(job)
+            try:
+                await self._execute(job)
+            except Exception as exc:  # noqa: BLE001 - 单个任务出错不能杀掉队列
+                job.status = "failed"
+                job.finished_at = _now()
+                job.note = f"任务执行时发生未预期错误: {exc!r}"
+                self._persist(job)
 
     async def _execute(self, job: Job) -> None:
         job.status = "running"
@@ -272,14 +280,28 @@ class JobQueue:
             return
 
         with log_path.open("ab") as handle:
-            process = await asyncio.create_subprocess_exec(
-                *command,
-                stdout=handle,
-                stderr=asyncio.subprocess.STDOUT,
-                cwd=str(self.cwd),
-                env=env,
-            )
+            try:
+                process = await asyncio.create_subprocess_exec(
+                    *command,
+                    stdout=handle,
+                    stderr=asyncio.subprocess.STDOUT,
+                    cwd=str(self.cwd),
+                    env=env,
+                )
+            except OSError as exc:
+                # 可执行文件不存在 / 无法启动 —— 不能让任务永远卡在 running
+                job.status = "failed"
+                job.exit_code = -1
+                job.finished_at = _now()
+                job.note = f"无法启动子进程: {exc}"
+                self._persist(job)
+                return
+
             self._procs[job.id] = process
+            # ⚠ 取消竞态：cancel() 可能在进程创建之前就到了，
+            #   此时进程已经跑起来了，必须补一刀，否则用户以为取消了却还在跑 25 分钟
+            if job.status == "cancelled":
+                process.terminate()
             try:
                 code = await process.wait()
             finally:
