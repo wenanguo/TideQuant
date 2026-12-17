@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from tidequant.data.status import canonical_provider_dir
 from tidequant.runtime import check_environment
@@ -54,4 +56,16 @@ def create_app(
         return {"checks": checks, "ok": all(item.ok for item in results)}
 
     app.include_router(build_api_router(queue, runs, configs))
+
+    # 已生成的 HTML 报告直接复用（不重做图表）
+    runs.mkdir(parents=True, exist_ok=True)
+    app.mount("/reports", StaticFiles(directory=str(runs)), name="reports")
+
+    # 开发时前端跑在 :3000，需要跨域调后端
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     return app

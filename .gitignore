@@ -236,3 +236,8 @@ __pycache__/
 runs/
 .tidequant/
 mlruns/
+
+# Web 前端构建产物（不进 git）
+web/node_modules/
+web/.next/
+web/out/
