@@ -451,6 +451,22 @@ def decay_command(
         )
 
 
+@app.command()
+def web(
+    host: str = typer.Option("127.0.0.1", "--host", help="监听地址（默认只听本机）"),
+    port: int = typer.Option(8000, "--port", help="监听端口"),
+    jobs_dir: Path | None = typer.Option(None, "--jobs-dir", help="任务队列目录（默认 .tidequant/web/jobs）"),
+) -> None:
+    """启动 Web 界面（需先 uv sync --extra web）。"""
+    # ⚠ 函数内导入：没装 web extra 时 tq 其余命令不能因此崩溃
+    import uvicorn
+
+    from tidequant.web.app import create_app
+
+    typer.echo(f"Web 界面: http://{host}:{port}")
+    uvicorn.run(create_app(jobs_dir=jobs_dir), host=host, port=port)
+
+
 @app.command(name="list")
 def list_runs_command() -> None:
     """列出历史运行。"""
