@@ -23,6 +23,10 @@ export default function Page() {
 
   const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
   const [entries, setEntries] = useState<ExperimentEntry[]>([]);
+  const [facets, setFacets] = useState<{ providers: string[]; universes: string[] }>({
+    providers: [],
+    universes: [],
+  });
   const [selected, setSelected] = useState<string[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -45,6 +49,25 @@ export default function Page() {
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+    };
+  }, [tick]);
+
+  // 筛选选项的来源：未筛选的全量数据（否则选中一项后其他项就从下拉里消失了）
+  useEffect(() => {
+    let cancelled = false;
+    getExperiments()
+      .then((all) => {
+        if (cancelled) return;
+        setFacets({
+          providers: Array.from(new Set(all.map((item) => item.provider_uri ?? "（未标注）"))).sort(),
+          universes: Array.from(new Set(all.map((item) => item.universe ?? "（未标注）"))).sort(),
+        });
+      })
+      .catch(() => {
+        // 忽略：选项为空也能用
+      });
+    return () => {
+      cancelled = true;
     };
   }, [tick]);
 
@@ -122,7 +145,7 @@ export default function Page() {
       ) : (
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
-            <Filters value={filters} entries={entries} onChange={setFilters} />
+            <Filters value={filters} facets={facets} count={entries.length} onChange={setFilters} />
           </div>
 
           {loadError && (

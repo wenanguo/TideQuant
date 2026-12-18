@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo } from "react";
-import type { ExperimentEntry } from "@/lib/types";
+
+
+
 
 export interface FilterState {
   kind: string;
@@ -26,23 +27,18 @@ const KIND_LABEL: Record<string, string> = {
 
 export function Filters({
   value,
-  entries,
+  facets,
+  count,
   onChange,
 }: {
   value: FilterState;
-  entries: ExperimentEntry[];
+  /** 下拉选项来自**未筛选**的全量数据 —— 否则选中一项后其他项就消失了，改不回去。 */
+  facets: { providers: string[]; universes: string[] };
+  count: number;
   onChange: (next: FilterState) => void;
 }) {
-  // 数据集选项来自实际数据，但**必须显示完整路径** ——
-  // 缩写会造成「拿错数据集」这个已经踩过的坑。
-  const providers = useMemo(
-    () => Array.from(new Set(entries.map((item) => item.provider_uri ?? "（未标注）"))).sort(),
-    [entries],
-  );
-  const universes = useMemo(
-    () => Array.from(new Set(entries.map((item) => item.universe ?? "（未标注）"))).sort(),
-    [entries],
-  );
+  const providers = facets.providers;
+  const universes = facets.universes;
 
   const select = (key: keyof FilterState) => (event: React.ChangeEvent<HTMLSelectElement>) =>
     onChange({ ...value, [key]: event.target.value });
@@ -112,7 +108,7 @@ export function Filters({
         </select>
       </label>
 
-      <span className="text-slate-400">{entries.length} 个实验</span>
+      <span className="text-slate-400">{count} 个实验</span>
     </div>
   );
 }
