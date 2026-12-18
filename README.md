@@ -32,6 +32,19 @@ scripts/reproduce.sh data   # 首次：构建规范数据集 cn_data_pit（需�
 每个结论对应哪条命令、应该看到什么数字，见 [docs/REPRODUCE.md](docs/REPRODUCE.md)。
 日常操作（做任务、排障、维护）见 [docs/OPERATIONS.md](docs/OPERATIONS.md)。
 
+### 或者用 Web 界面
+
+不想敲命令的话，有个本地 Web 界面（操作台 + 看板）：
+
+```bash
+uv sync --extra web
+cd web && npm install && npm run build
+uv run tq web                  # → http://127.0.0.1:8000
+```
+
+操作台可以新建任务、看实时日志、取消任务；看板把全部实验聚合成一页对比
+（**每行都标着数据集与「单窗口/多窗口」**，防止把单窗口数字当结论）。
+
 ---
 
 ## 手工运行的完整主线
@@ -514,6 +527,7 @@ uv run tq report          # 给历史 run 补生成 HTML 报告 + 重建索引�
 | `tq nested <config>` | 嵌套参数搜索（窗口内选参 → test 评估） | `--override` |
 | `tq cost-sensitivity <run_id>` | 成本假设敏感性（不重训，用日报重算） | `--multipliers` |
 | `tq cache` | 查看/清理 qlib 特征缓存（可随时重建） | `--clean` `--keep` |
+| `tq web` | 启动 Web 界面（操作台 + 看板，需 `uv sync --extra web`） | `--dev` `--port` `--host` |
 | `tq sweep <config>` | 参数扫描（valid 段） | `--override` |
 | `tq compare` | 多 run 横向对比 | `--runs id1,id2` |
 | `tq list` | 列出历史运行 | — |

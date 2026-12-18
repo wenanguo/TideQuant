@@ -456,6 +456,7 @@ def web(
     host: str = typer.Option("127.0.0.1", "--host", help="监听地址（默认只听本机）"),
     port: int = typer.Option(8000, "--port", help="监听端口"),
     jobs_dir: Path | None = typer.Option(None, "--jobs-dir", help="任务队列目录（默认 .tidequant/web/jobs）"),
+    dev: bool = typer.Option(False, "--dev", help="开发模式：只起后端（前端用 cd web && npm run dev 跑在 :3000）"),
 ) -> None:
     """启动 Web 界面（需先 uv sync --extra web）。"""
     # ⚠ 函数内导入：没装 web extra 时 tq 其余命令不能因此崩溃
@@ -463,8 +464,17 @@ def web(
 
     from tidequant.web.app import create_app
 
+    app = create_app(jobs_dir=jobs_dir)
+    if dev:
+        typer.echo("开发模式：只起后端（:3000 的前端请另开 `cd web && npm run dev`）")
+    else:
+        frontend = Path.cwd() / "web" / "out"
+        if frontend.is_dir():
+            typer.echo(f"前端: {frontend}")
+        else:
+            typer.echo("⚠ 没找到 web/out（前端未构建）—— 请先跑 `cd web && npm run build`，或用 --dev 模式")
     typer.echo(f"Web 界面: http://{host}:{port}")
-    uvicorn.run(create_app(jobs_dir=jobs_dir), host=host, port=port)
+    uvicorn.run(app, host=host, port=port)
 
 
 @app.command(name="list")

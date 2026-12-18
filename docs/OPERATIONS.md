@@ -160,6 +160,40 @@ uv run tq cache --clean    # 只保留最大的一个
 
 ⚠ **别给每个实验配独立 `cache_dir`** —— 那会把同一份特征缓存复制 N 份（实测 17 份 ≈ 47 GB）。
 
+### 任务 J：用 Web 界面操作（操作台 + 看板）
+
+```bash
+uv sync --extra web            # 装 fastapi / uvicorn
+cd web && npm install          # 装前端依赖（首次）
+cd web && npm run build        # 构建静态前端（web/out）
+uv run tq web                  # 单命令起完整界面 → http://127.0.0.1:8000
+```
+
+**开发模式**（前端热更新）：
+
+```bash
+uv run tq web --dev            # 终端 1：只起后端 :8000
+cd web && npm run dev          # 终端 2：前端 :3000（/api 自动代理到后端）
+```
+
+两个标签页：
+
+| 标签页 | 能做什么 |
+|---|---|
+| **操作台** | 环境体检 · 新建任务（run/robust/sweep/nested/decay + 覆盖参数）· 任务队列 · 实时日志 · 取消 · 看报告 |
+| **看板** | 全部实验列表（筛选/排序）· 关键指标卡 · 并排对比 · 净值曲线 / 各窗口年化 / 成本敏感度三类图 |
+
+**三个必须知道的规则**：
+
+1. ⚠ **任务串行** —— 同一时刻只跑一个（并发上限固定为 1，不可配置）。
+   本机只有约 3 GB 可用内存，并发跑会触发 LightGBM 内存错误。
+2. ⚠ **每行都带数据集与范围** —— `~/.qlib/qlib_data/cn_data_pit` + `单窗口`/`多窗口` 徽标。
+   单窗口数字**不是**稳健性结论；数据集必须显式可见（防止拿错数据集做对比）。
+3. ⚠ **缺失值显示「—」，不是 0** —— 包括成本敏感度（robust/sweep/nested 不产出该字段）。
+
+**已知限制**：只做单步任务（无流水线编排）；任务日志不轮转；前端只有
+`tsc --noEmit` + eslint 校验（核心逻辑都在后端并被 pytest 覆盖）。
+
 ---
 
 ## 3. 产物怎么读
@@ -281,6 +315,7 @@ uv run ruff check .
 | `tq attribute <run_id>` | 换手归因 | 否 |
 | `tq cost-sensitivity <run_id>` | 成本敏感性 | 否 |
 | `tq cache [--clean]` | 查看/清理缓存 | — |
+| `tq web [--dev] [--port]` | 启动 Web 界面（操作台 + 看板） | 启动前端（一次） |
 | `tq data status/sources/fetch/sync/verify/audit/rebase` | 数据全生命周期 | — |
 
 ---
