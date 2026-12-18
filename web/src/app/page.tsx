@@ -1,11 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ComparePanel } from "@/components/ComparePanel";
+import { CostChart } from "@/components/CostChart";
+import { EMPTY_FILTERS, Filters, type FilterState } from "@/components/Filters";
 import { HealthPanel } from "@/components/HealthPanel";
 import { JobList } from "@/components/JobList";
+import { MetricCards } from "@/components/MetricCards";
 import { NewJobForm } from "@/components/NewJobForm";
-import { getJobs } from "@/lib/api";
-import type { Job } from "@/lib/types";
+import { EquityChart } from "@/components/EquityChart";
+import { WindowChart } from "@/components/WindowChart";
+import { ExperimentTable } from "@/components/ExperimentTable";
+import { getExperiments, getJobs } from "@/lib/api";
+import type { ExperimentEntry, Job } from "@/lib/types";
 
 type Tab = "console" | "dashboard";
 
@@ -13,6 +20,11 @@ export default function Page() {
   const [tab, setTab] = useState<Tab>("console");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [tick, setTick] = useState(0);
+
+  const [filters, setFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [entries, setEntries] = useState<ExperimentEntry[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const refresh = useCallback(() => setTick((value) => value + 1), []);
 
@@ -36,8 +48,42 @@ export default function Page() {
     };
   }, [tick]);
 
+  // 看板数据
+  useEffect(() => {
+    let cancelled = false;
+    getExperiments({
+      kind: filters.kind,
+      provider_uri: filters.provider_uri,
+      universe: filters.universe,
+      sort_by: filters.sort_by,
+    })
+      .then((list) => {
+        if (cancelled) return;
+        setEntries(list);
+        setLoadError(null);
+      })
+      .catch((exc: unknown) => {
+        if (cancelled) return;
+        setLoadError(exc instanceof Error ? exc.message : String(exc));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filters, tick]);
+
+  const toggle = useCallback((id: string) => {
+    setSelected((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : prev.length >= 4 ? prev : [...prev, id],
+    );
+  }, []);
+
+  const selectedEntries = useMemo(
+    () => entries.filter((entry) => selected.includes(entry.id)),
+    [entries, selected],
+  );
+
   return (
-    <main className="mx-auto max-w-6xl p-6">
+    <main className="mx-auto max-w-7xl p-6">
       <header className="mb-5 flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold">TideQuant</h1>
@@ -74,9 +120,36 @@ export default function Page() {
           <JobList jobs={jobs} onChanged={refresh} />
         </div>
       ) : (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-          看板（下一个阶段装配）
-        </section>
+        <div className="space-y-4">
+          <div className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900">
+            <Filters value={filters} entries={entries} onChange={setFilters} />
+          </div>
+
+          {loadError && (
+            <p className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950 dark:text-red-300">
+              {loadError}
+            </p>
+          )}
+
+          <ExperimentTable entries={entries} selected={selected} onToggle={toggle} />
+
+          {selected.length > 0 && (
+            <div className="space-y-4">
+              <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                关键指标（已选 {selected.length} 个）
+              </h2>
+              <MetricCards entries={selectedEntries} />
+              <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">并排对比</h2>
+              <ComparePanel entries={selectedEntries} />
+              <h2 className="text-sm font-semibold text-slate-700 dark:text-slate-200">图表</h2>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <EquityChart entries={selectedEntries} />
+                <WindowChart entries={selectedEntries} />
+              </div>
+              <CostChart entries={selectedEntries} />
+            </div>
+          )}
+        </div>
       )}
     </main>
   );

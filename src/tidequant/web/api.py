@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -159,4 +160,54 @@ def build_api_router(queue: JobQueue, runs_root: Path, configs_dir: Path) -> API
         entries = [to_dict(by_id[exp_id]) for exp_id in wanted if exp_id in by_id]
         return {"entries": entries}
 
+    @router.get("/experiments/{kind}/{exp_id}/series")
+    def series(kind: str, exp_id: str) -> dict[str, Any]:
+        """图表数据：run 给净值曲线，robust 给各窗口年化，其他给空。"""
+        if kind == "run":
+            csv_path = runs_root / exp_id / "report_normal.csv"
+            if not csv_path.is_file():
+                raise HTTPException(status_code=404, detail=f"没有日报文件: {exp_id}")
+            try:
+                import pandas as pd
+
+                frame = pd.read_csv(csv_path)
+            except (OSError, ValueError) as exc:
+                raise HTTPException(status_code=500, detail=f"日报读取失败: {exc}") from exc
+            if "return" not in frame.columns or "datetime" not in frame.columns:
+                raise HTTPException(status_code=500, detail="日报缺少 datetime/return 列")
+            returns = frame["return"].astype(float).fillna(0.0)
+            equity = (1.0 + returns).cumprod()
+            points = [
+                {"date": str(date), "value": float(value)}
+                for date, value in zip(frame["datetime"], equity, strict=True)
+            ]
+            return {"kind": "equity", "points": points}
+
+        if kind == "robust":
+            entry = get_experiment(kind, exp_id, runs_root)
+            if entry is None:
+                raise HTTPException(status_code=404, detail=f"实验不存在: {kind}/{exp_id}")
+            summary = _load_summary(runs_root / "robust" / exp_id / "summary.json")
+            points: list[dict[str, Any]] = []
+            for row in (summary or {}).get("rows") or []:
+                portfolio = row.get("portfolio") or {}
+                points.append(
+                    {
+                        "window_index": row.get("window_index"),
+                        "seed": row.get("seed"),
+                        "annualized_return": portfolio.get("annualized_return"),
+                    }
+                )
+            return {"kind": "windows", "points": points}
+
+        return {"kind": "none", "points": []}
+
     return router
+
+
+def _load_summary(path: Path) -> dict | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
