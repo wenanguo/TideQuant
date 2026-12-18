@@ -65,3 +65,34 @@ def test_post_job_rejects_unknown_config(tmp_path):
 
 def test_job_log_404_for_unknown_job(tmp_path):
     assert _client(tmp_path).get("/api/jobs/nope/log").status_code == 404
+
+
+def test_series_run_returns_equity_points(tmp_path):
+    """run 的 series 返回累计净值曲线。"""
+    import pandas as pd
+
+    runs = tmp_path / "runs"
+    (runs / "r1").mkdir(parents=True)
+    (runs / "r1" / "summary.json").write_text(
+        json.dumps({"run_id": "r1", "experiment": "e", "portfolio": {}}), encoding="utf-8"
+    )
+    pd.DataFrame({"datetime": ["2020-01-02", "2020-01-03"], "return": [0.01, -0.02]}).to_csv(
+        runs / "r1" / "report_normal.csv", index=False
+    )
+    client = TestClient(create_app(jobs_dir=tmp_path / "jobs", runs_root=runs, configs_dir=tmp_path / "configs"))
+    body = client.get("/api/experiments/run/r1/series").json()
+    assert body["kind"] == "equity"
+    assert len(body["points"]) == 2
+    # 累计净值：1.01 → 1.01 × 0.98
+    assert abs(body["points"][0]["value"] - 1.01) < 1e-6
+    assert abs(body["points"][1]["value"] - 1.01 * 0.98) < 1e-6
+
+
+def test_series_missing_csv_returns_404(tmp_path):
+    runs = tmp_path / "runs"
+    (runs / "r1").mkdir(parents=True)
+    (runs / "r1" / "summary.json").write_text(
+        json.dumps({"run_id": "r1", "experiment": "e", "portfolio": {}}), encoding="utf-8"
+    )
+    client = TestClient(create_app(jobs_dir=tmp_path / "jobs", runs_root=runs, configs_dir=tmp_path / "configs"))
+    assert client.get("/api/experiments/run/r1/series").status_code == 404

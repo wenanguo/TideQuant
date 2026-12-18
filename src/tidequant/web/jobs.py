@@ -306,6 +306,15 @@ class JobQueue:
                 code = await process.wait()
             finally:
                 self._procs.pop(job.id, None)
+                # ⚠ Windows 上：asyncio 的 Process.__del__ 会在 GC 时调 poll()，
+                #   若 transport 已被关闭就会抛 `WinError 6`（未捕获异常，污染测试输出）。
+                #   显式关掉 transport。
+                transport = getattr(process, "_transport", None)
+                if transport is not None:
+                    try:
+                        transport.close()
+                    except Exception:  # noqa: BLE001 - 清理失败不应影响任务结果
+                        pass
 
         if job.status == "cancelled":
             return  # cancel() 已经写过状态与 note

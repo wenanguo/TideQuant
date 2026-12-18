@@ -24,8 +24,13 @@ def create_app(
     jobs_dir: Path | None = None,
     runs_root: Path | None = None,
     configs_dir: Path | None = None,
+    frontend_dir: Path | None = None,
 ) -> FastAPI:
-    """构造 FastAPI 应用。"""
+    """构造 FastAPI 应用。
+
+    ``frontend_dir`` 指向 Next 静态导出产物（``web/out``）；存在时挂到 ``/``，
+    使生产环境只需要一个进程（``tq web``）。
+    """
     configs = Path(configs_dir) if configs_dir is not None else Path.cwd() / "configs"
     runs = Path(runs_root) if runs_root is not None else Path.cwd() / "runs"
     jobs = Path(jobs_dir) if jobs_dir is not None else Path.cwd() / ".tidequant" / "web" / "jobs"
@@ -68,4 +73,9 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # ⚠ 前端**最后**挂载（挂在 / 上）—— 否则会吃掉 /api 与 /reports
+    frontend = Path(frontend_dir) if frontend_dir is not None else Path.cwd() / "web" / "out"
+    if frontend.is_dir():
+        app.mount("/", StaticFiles(directory=str(frontend), html=True), name="frontend")
     return app
