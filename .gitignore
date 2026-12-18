@@ -241,3 +241,7 @@ mlruns/
 web/node_modules/
 web/.next/
 web/out/
+
+# Next.js 自动生成
+web/next-env.d.ts
+web/tsconfig.tsbuildinfo
